@@ -1,0 +1,13 @@
+{
+  "id": "english",
+  "name": "English",
+  "language": "English",
+  "special_rules": [
+    "Preserve exact spelling and punctuation.",
+    "Preserve comprehension passages.",
+    "Preserve grammar exercises.",
+    "Preserve quotation marks and dialogues.",
+    "Preserve paragraph and poetry structure."
+  ],
+  "extra_instructions": ""
+}
