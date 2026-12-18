@@ -1,0 +1,18 @@
+{
+  "id": "mathematics",
+  "name": "Mathematics",
+  "language": "Multilingual",
+  "special_rules": [
+    "Recognize handwritten equations.",
+    "Preserve fractions and decimal values.",
+    "Recognize powers, roots and indices.",
+    "Preserve algebraic expressions.",
+    "Recognize geometric symbols.",
+    "Preserve integration and differentiation notation where applicable.",
+    "Recognize matrices and determinants.",
+    "Preserve negative signs and mathematical operators.",
+    "Never solve or simplify questions.",
+    "Never change mathematical expressions."
+  ],
+  "extra_instructions": ""
+}
