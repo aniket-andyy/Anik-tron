@@ -1,0 +1,14 @@
+{
+  "id": "sanskrit",
+  "name": "Sanskrit",
+  "language": "Sanskrit",
+  "special_rules": [
+    "Recognize Devanagari handwriting.",
+    "Preserve Sanskrit vocabulary and grammar.",
+    "Preserve sandhi, samasa and grammatical terminology.",
+    "Preserve shlokas and verse formatting.",
+    "Preserve matras, halant, anusvara and visarga.",
+    "Never automatically correct Sanskrit grammar."
+  ],
+  "extra_instructions": ""
+}
