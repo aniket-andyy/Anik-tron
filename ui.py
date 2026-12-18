@@ -113,6 +113,24 @@ def need_review_state(stt: dict | None) -> bool:
     return True
 
 
+def no_paper(v: dict) -> bool:
+    """True (and shows the reason + rescan) when extraction produced nothing to arrange."""
+    if v.get("arranged_paper"):
+        return False
+    st.error("No questions were extracted, so there is nothing to review yet.")
+    errs = (v.get("quality_report") or {}).get("errors", []) + v.get("errors", [])[-8:]
+    for e in errs:
+        st.warning(e)
+    st.caption("Fix the cause above (usually the API key or model), then rescan the same upload.")
+    note = st.text_input("Rescan instructions (optional)", key="nopaper_note")
+    if st.button("↩ Rescan now", type="primary"):
+        res = run_with_progress("Rescanning", backend.resume_job, current_job(), "reject", None, scan_instructions=note)
+        if res:
+            st.session_state.pop("wc_key", None)
+            goto("Extraction Workspace")
+    return True
+
+
 # ----------------------------------------------------------------------------- pages
 def page_dashboard() -> None:
     st.markdown('<div class="ank-brand">ANIKTRON</div>', unsafe_allow_html=True)
@@ -315,6 +333,8 @@ def page_arrangement() -> None:
     if not need_review_state(stt):
         return
     v = stt["values"]
+    if no_paper(v):
+        return
     cfg = v["arranged_paper"]["config"]
     wq, wv = working_copy(v)
     with st.expander("Paper settings", expanded=True):
@@ -371,6 +391,8 @@ def page_approval() -> None:
     if not need_review_state(stt):
         return
     v = stt["values"]
+    if no_paper(v):
+        return
     job = current_job()
     wq, wv = working_copy(v)
     left, right = st.columns([1.1, 1])
@@ -466,3 +488,4 @@ with st.sidebar:
 {"Dashboard": page_dashboard, "Upload Workspace": page_upload, "Extraction Workspace": page_extraction,
  "Arrangement Workspace": page_arrangement, "Human Approval Workspace": page_approval,
  "Output Workspace": page_output}[page]()
+ 
