@@ -1,0 +1,14 @@
+{
+  "id": "science",
+  "name": "Science",
+  "language": "Multilingual",
+  "special_rules": [
+    "Recognize scientific terminology.",
+    "Preserve scientific units.",
+    "Recognize labelled scientific diagrams.",
+    "Preserve tables and observations.",
+    "Recognize basic chemical and physical notation.",
+    "Preserve biological terminology."
+  ],
+  "extra_instructions": ""
+}
