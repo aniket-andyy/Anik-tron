@@ -5,7 +5,21 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
+import os
+
 import streamlit as st
+
+# Make Streamlit secrets visible to the backend (works for top-level keys; nested sections are flattened too).
+try:
+    for _k, _v in st.secrets.items():
+        if isinstance(_v, (str, int, float)):
+            os.environ.setdefault(_k, str(_v))
+        elif hasattr(_v, "items"):
+            for _k2, _v2 in _v.items():
+                if isinstance(_v2, (str, int, float)):
+                    os.environ.setdefault(_k2, str(_v2))
+except Exception:
+    pass
 
 import main as backend
 import paper
@@ -427,6 +441,28 @@ with st.sidebar:
     page = st.radio("Stage", PAGES, key="nav")
     if current_job():
         st.caption(f"Job `{current_job()}`")
+    with st.expander("Diagnostics"):
+        st.caption(f"Model: `{backend.default_model()}`")
+        st.caption("Gemini key: " + ("set" if os.getenv("GOOGLE_API_KEY") else "MISSING")
+                   + " · Groq key: " + ("set" if os.getenv("GROQ_API_KEY") else "not set"))
+        if st.button("List Gemini models"):
+            try:
+                from google import genai
+                c = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+                st.session_state["model_list"] = sorted(
+                    m.name.replace("models/", "") for m in c.models.list()
+                    if "generateContent" in (m.supported_actions or []))
+            except Exception as e:
+                st.error(f"{type(e).__name__}: {str(e)[:300]}")
+        if st.session_state.get("model_list"):
+            pick = st.selectbox("Use model (this session)", st.session_state["model_list"])
+            if st.button("Use and test this model"):
+                os.environ["DEFAULT_VISION_MODEL"] = pick
+                try:
+                    st.success("OK: " + backend._call_gemini('Reply with {"ok": true}', [])[:80])
+                except Exception as e:
+                    st.error(f"{type(e).__name__}: {str(e)[:300]}")
+            st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
 {"Dashboard": page_dashboard, "Upload Workspace": page_upload, "Extraction Workspace": page_extraction,
  "Arrangement Workspace": page_arrangement, "Human Approval Workspace": page_approval,
  "Output Workspace": page_output}[page]()
