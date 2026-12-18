@@ -62,8 +62,11 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
 DOC_EXT = {".docx", ".txt"}
 
 
+_model_override: Optional[str] = None  # set automatically when the configured model does not exist
+
+
 def default_model() -> str:
-    return os.getenv("DEFAULT_VISION_MODEL", "gemini-2.5-flash")
+    return _model_override or os.getenv("DEFAULT_VISION_MODEL") or "gemini-2.5-flash"
 
 
 # --------------------------------------------------------------------------- #
@@ -233,23 +236,62 @@ def _retry(fn: Callable[[], Any], tries: int = 4) -> Any:
     for i in range(tries):
         try:
             return fn()
-        except Exception:
+        except Exception as e:
+            if getattr(e, "code", None) in (400, 401, 403, 404) or getattr(e, "status_code", None) in (400, 401, 403, 404):
+                raise  # permanent errors: retrying cannot help
             if i == tries - 1:
                 raise
             time.sleep(2 ** i + random.random())  # exponential backoff (rate limits, network errors)
 
 
-def _call_gemini(prompt: str, images: list[Image.Image]) -> str:
+def _gemini_once(model: str, prompt: str, images: list[Image.Image]) -> str:
     from google import genai
     from google.genai import types
     client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
 
     def go() -> str:
         r = client.models.generate_content(
-            model=default_model(), contents=[prompt, *images],
+            model=model, contents=[prompt, *images],
             config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0))
         return r.text or ""
     return _retry(go)
+
+
+def _is_missing_model(e: Exception) -> bool:
+    return getattr(e, "code", None) == 404 or "NOT_FOUND" in str(e) or "404" in str(e)
+
+
+def _candidate_models() -> list[str]:
+    """Flash models this key can call, stable first, full Flash before Lite."""
+    from google import genai
+    c = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+    names = [m.name.replace("models/", "") for m in c.models.list()
+             if "generateContent" in (m.supported_actions or [])]
+    bad = ("image", "tts", "live", "embedding", "audio", "robotics", "computer", "native")
+    flash = [n for n in names if "flash" in n and not any(b in n for b in bad)]
+    return sorted(flash, key=lambda n: (("preview" in n or "exp" in n), "lite" in n, n))
+
+
+def _call_gemini(prompt: str, images: list[Image.Image]) -> str:
+    global _model_override
+    first = default_model()
+    try:
+        return _gemini_once(first, prompt, images)
+    except Exception as e:
+        if not _is_missing_model(e):
+            raise
+        last: Exception = e
+    for m in _candidate_models()[:6]:  # configured model does not exist: try the ones the key really has
+        if m == first:
+            continue
+        try:
+            out = _gemini_once(m, prompt, images)
+            _model_override = m
+            log.warning("Model %s not available; using %s instead", first, m)
+            return out
+        except Exception as e2:
+            last = e2
+    raise last
 
 
 def _call_groq(prompt: str, images: list[Image.Image]) -> str:
@@ -277,12 +319,12 @@ def call_vision(prompt: str, images: Optional[list[Image.Image]] = None) -> str:
         try:
             return _call_gemini(prompt, images)
         except Exception as e:
-            errors.append(f"Gemini: {type(e).__name__}")
+            errors.append(f"Gemini: {type(e).__name__} {str(e)[:200]}")
     if os.getenv("GROQ_API_KEY"):
         try:
             return _call_groq(prompt, images)
         except Exception as e:
-            errors.append(f"Groq: {type(e).__name__}")
+            errors.append(f"Groq: {type(e).__name__} {str(e)[:200]}")
     if not errors:
         raise RuntimeError("No API key configured. Set GOOGLE_API_KEY (or GROQ_API_KEY) in .env.")
     raise RuntimeError("All vision providers failed (" + ", ".join(errors) + ").")
@@ -826,3 +868,4 @@ def job_status(job_id: str) -> dict:
         waiting = any(getattr(t, "interrupts", None) for t in snap.tasks)
         return {"status": "awaiting_approval" if waiting else "interrupted", "values": snap.values}
     return {"status": "completed" if snap.values.get("final_pdf_path") else "unknown", "values": snap.values}
+ 
