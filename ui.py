@@ -89,7 +89,7 @@ border:1px solid var(--wa-line);color:var(--wa-text)!important;text-decoration:n
 
 /* pipeline progress line */
 .pipe{background:var(--wa-panel);border:1px solid var(--wa-line);border-radius:20px;padding:20px 22px 14px;margin:12px 0 16px}
-.pipe-track{position:relative;height:8px;margin:14px 38px 54px;border-radius:99px;background:var(--wa-line)}
+.pipe-track{position:relative;height:8px;margin:14px 38px 74px;border-radius:99px;background:var(--wa-line)}
 .pipe-fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:linear-gradient(90deg,#00a884,#25d366);
 transition:width .5s ease;box-shadow:0 0 12px rgba(37,211,102,.55)}
 .pdot{position:absolute;top:50%;transform:translate(-50%,-50%);width:30px;height:30px;border-radius:50%;
@@ -101,7 +101,7 @@ font-size:.78rem;font-weight:700;color:var(--wa-mute)}
 .plab{position:absolute;top:26px;transform:translateX(-50%);width:92px;text-align:center;font-size:.74rem;font-weight:600;
 color:var(--wa-mute);line-height:1.15}
 .plab.on{color:#fff}
-.pnote{text-align:center;color:var(--wa-mute);font-size:.82rem;margin-top:-34px;padding-bottom:6px}
+.pnote{text-align:center;color:var(--wa-mute);font-size:.82rem;margin-top:0;padding:10px 0 6px;border-top:1px solid var(--wa-line)}
 .pnote b{color:var(--wa-blue)}
 
 /* chat bubbles */
