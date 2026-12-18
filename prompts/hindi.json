@@ -1,0 +1,13 @@
+{
+  "id": "hindi",
+  "name": "Hindi",
+  "language": "Hindi",
+  "special_rules": [
+    "Recognize handwritten Devanagari.",
+    "Preserve matras and conjunct characters.",
+    "Preserve punctuation and paragraph formatting.",
+    "Recognize Hindi grammar terminology.",
+    "Preserve poetry, passages and quotations."
+  ],
+  "extra_instructions": ""
+}
