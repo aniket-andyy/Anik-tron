@@ -1,0 +1,3 @@
+fonts-noto-core
+fonts-liberation
+ 
