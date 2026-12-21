@@ -26,22 +26,23 @@ except Exception:
 import main as backend
 import paper
 
-BASE_DIR = Path(__file__).resolve().parent
-BRAND_DIR = BASE_DIR / "branding"
+APP_DIR = Path(__file__).resolve().parent
+BRAND_DIR = APP_DIR / "branding"
+# Look in branding/ first, then directly next to ui.py, then the working directory
+SEARCH_DIRS = [BRAND_DIR, APP_DIR, Path.cwd()]
 esc = _html.escape
 
 
 def find_brand(*stems: str) -> Path | None:
-    """Look for branding assets in branding/ first, then directly in the app root."""
-    search_dirs = [BRAND_DIR, BASE_DIR]
-    for folder in search_dirs:
-        if not folder.exists():
+    """Find an image by name (any of .png/.jpg/.jpeg/.webp, any letter case) in branding/ or the app folder."""
+    exts = {".png", ".jpg", ".jpeg", ".webp"}
+    wanted = {s.lower() for s in stems}
+    for d in SEARCH_DIRS:
+        if not d.is_dir():
             continue
-        for stem in stems:
-            for ext in (".png", ".jpg", ".jpeg", ".webp"):
-                p = folder / (stem + ext)
-                if p.exists():
-                    return p
+        for p in sorted(d.iterdir()):
+            if p.is_file() and p.suffix.lower() in exts and p.stem.lower() in wanted:
+                return p
     return None
 
 
@@ -979,8 +980,6 @@ else:
     with st.expander("⚙️ Settings and diagnostics"):
         if current_job():
             st.caption(f"Job `{current_job()}`")
-        st.caption(f"Logo resolved: `{LOGO}`" if LOGO else "Logo resolved: *none* (put `school_logo.png` in root or `branding/`)")
-        st.caption(f"Developer photo resolved: `{DEV_IMG}`" if DEV_IMG else "Developer photo: *none* (put `developer.png` in root or `branding/`)")
         st.caption(f"Model: `{backend.default_model()}`")
         st.caption("Gemini key: " + ("set" if os.getenv("GOOGLE_API_KEY") else "MISSING")
                    + " · Groq (Qwen) key: " + ("set" if os.getenv("GROQ_API_KEY") else "not set")
@@ -1003,3 +1002,4 @@ else:
                 except Exception as e:
                     st.error(f"{type(e).__name__}: {str(e)[:300]}")
             st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
+ 
