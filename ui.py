@@ -26,16 +26,22 @@ except Exception:
 import main as backend
 import paper
 
-BRAND_DIR = Path(__file__).resolve().parent / "branding"
+BASE_DIR = Path(__file__).resolve().parent
+BRAND_DIR = BASE_DIR / "branding"
 esc = _html.escape
 
 
 def find_brand(*stems: str) -> Path | None:
-    for stem in stems:
-        for ext in (".png", ".jpg", ".jpeg", ".webp"):
-            p = BRAND_DIR / (stem + ext)
-            if p.exists():
-                return p
+    """Look for branding assets in branding/ first, then directly in the app root."""
+    search_dirs = [BRAND_DIR, BASE_DIR]
+    for folder in search_dirs:
+        if not folder.exists():
+            continue
+        for stem in stems:
+            for ext in (".png", ".jpg", ".jpeg", ".webp"):
+                p = folder / (stem + ext)
+                if p.exists():
+                    return p
     return None
 
 
@@ -973,6 +979,8 @@ else:
     with st.expander("⚙️ Settings and diagnostics"):
         if current_job():
             st.caption(f"Job `{current_job()}`")
+        st.caption(f"Logo resolved: `{LOGO}`" if LOGO else "Logo resolved: *none* (put `school_logo.png` in root or `branding/`)")
+        st.caption(f"Developer photo resolved: `{DEV_IMG}`" if DEV_IMG else "Developer photo: *none* (put `developer.png` in root or `branding/`)")
         st.caption(f"Model: `{backend.default_model()}`")
         st.caption("Gemini key: " + ("set" if os.getenv("GOOGLE_API_KEY") else "MISSING")
                    + " · Groq (Qwen) key: " + ("set" if os.getenv("GROQ_API_KEY") else "not set")
