@@ -1,4 +1,4 @@
-streamlit>=1.40
+streamlit>=1.50
 langgraph>=0.4
 langgraph-checkpoint-sqlite>=2.0
 google-genai>=1.0
@@ -11,3 +11,4 @@ reportlab>=4.0
 python-docx>=1.1
 python-dotenv>=1.0
 pymupdf>=1.24
+requests>=2.31
