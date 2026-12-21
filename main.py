@@ -726,7 +726,7 @@ def arrangement_node(state: JobState) -> dict:
 
 def preview_node(state: JobState) -> dict:
     out = OUTPUT_DIR / state["job_id"] / "preview.pdf"
-    paper.build_pdf(state["arranged_paper"], out)
+    paper.build_pdf(state["arranged_paper"], out, highlight=True)  # preview marks problems in red
     return {"preview_pdf_path": str(out)}
 
 
