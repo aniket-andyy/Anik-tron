@@ -355,7 +355,10 @@ def build_pdf(paper: dict, out_path: str | Path) -> dict:
 
 def render_pdf_pages(pdf_path: str | Path, dpi: int = 80, max_pages: int = 30) -> list[bytes]:
     """PNG bytes for each PDF page (needs PyMuPDF)."""
-    import fitz  # PyMuPDF
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz  # older PyMuPDF
     out = []
     with fitz.open(str(pdf_path)) as d:
         for i, p in enumerate(d):
@@ -376,7 +379,10 @@ def check_pdf(pdf_path: str | Path, paper: dict, build_info: dict) -> dict:
         issues.append(f"Missing diagrams: {len(build_info['missing_visuals'])}")
     issues += paper.get("warnings", [])
     try:
-        import fitz
+        try:
+            import pymupdf as fitz
+        except ImportError:
+            import fitz
         with fitz.open(str(pdf_path)) as d:
             rep["pages"] = len(d)
             for i, p in enumerate(d, 1):
