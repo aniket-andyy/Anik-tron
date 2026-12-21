@@ -1,4 +1,4 @@
-"""ANIK-TRON Streamlit interface: opening screen, Simple mode, Pro mode.  Run: streamlit run ui.py"""
+"""ANIK-TRON Streamlit interface: splash, opening screen, Simple mode, Pro mode.  Run: streamlit run ui.py"""
 from __future__ import annotations
 
 import base64
@@ -207,6 +207,37 @@ def loader_html(stage: int) -> str:
             f'<div class="ldr-label">{esc(STAGE_LABEL.get(stage, "Working"))}…</div>'
             '<div class="ldr-hint">Please keep this screen open</div>'
             f'{stepper_html(stage)}</div></div>')
+
+
+def splash_html() -> str:
+    """iPhone-style first-open greeting: logo pops, नमस्ते is 'written' left to right, then it fades away."""
+    logo = img_uri(LOGO)
+    img = f'<img class="sp-logo" src="{logo}"/>' if logo else ""
+    return (
+        '<style>'
+        '@import url("https://fonts.googleapis.com/css2?family=Kalam:wght@700&display=swap");'
+        '.sp{position:fixed;inset:0;z-index:100000;background:#efeae2;display:flex;flex-direction:column;'
+        'align-items:center;justify-content:center;pointer-events:none;'
+        'animation:spOut .7s ease 4.3s forwards}'
+        '.sp-logo{width:108px;height:108px;border-radius:50%;border:4px solid #fff;object-fit:cover;background:#fff;'
+        'box-shadow:0 8px 22px rgba(11,20,26,.22);opacity:0;transform:scale(.6);'
+        'animation:spPop .8s cubic-bezier(.2,1.4,.4,1) .2s forwards}'
+        '.sp-hello{font-family:"Kalam","Noto Sans Devanagari",Mukta,sans-serif;font-weight:700;font-size:3.6rem;'
+        'line-height:1.25;margin-top:18px;padding:0 .2em;'
+        'background:linear-gradient(90deg,#ff5f6d,#ffa63d,#25d366,#00a884,#2f80ed);'
+        '-webkit-background-clip:text;background-clip:text;color:transparent;'
+        'clip-path:inset(0 100% 0 0);animation:spWrite 1.8s cubic-bezier(.6,0,.3,1) 1s forwards}'
+        '.sp-sub{margin-top:6px;font-size:1.05rem;font-weight:700;letter-spacing:.06em;color:#075e54;'
+        'opacity:0;transform:translateY(10px);animation:spUp .7s ease 2.9s forwards}'
+        '@keyframes spPop{to{opacity:1;transform:scale(1)}}'
+        '@keyframes spWrite{to{clip-path:inset(0 0 0 0)}}'
+        '@keyframes spUp{to{opacity:1;transform:none}}'
+        '@keyframes spOut{to{opacity:0;visibility:hidden}}'
+        '@media (prefers-reduced-motion:reduce){.sp-hello{animation-duration:.01s}.sp-logo{animation-duration:.01s}}'
+        '</style>'
+        f'<div class="sp">{img}<div class="sp-hello">नमस्ते !!!</div>'
+        '<div class="sp-sub">teacher of SN CBSE</div></div>'
+    )
 
 
 def stage_of(stt: dict | None) -> tuple[int, bool]:
@@ -904,6 +935,11 @@ if "mode" not in st.session_state:
     st.session_state["mode"] = st.query_params.get("mode")
 MODE = st.session_state.get("mode")
 STT = load_status() if MODE else None
+
+# first-open splash: plays once per visit, only on the opening screen
+if MODE not in ("simple", "pro") and not st.session_state.get("splash_shown"):
+    st.session_state["splash_shown"] = True
+    st.markdown(splash_html(), unsafe_allow_html=True)
 
 st.markdown(header_html(), unsafe_allow_html=True)
 
