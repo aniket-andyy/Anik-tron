@@ -66,7 +66,7 @@ _model_override: Optional[str] = None  # set automatically when the configured m
 
 
 def default_model() -> str:
-    return _model_override or os.getenv("DEFAULT_VISION_MODEL") or "gemini-2.5-flash"
+    return _model_override or os.getenv("DEFAULT_VISION_MODEL") or "gemini-3.5-flash-lite"
 
 
 # --------------------------------------------------------------------------- #
@@ -252,7 +252,7 @@ def _gemini_once(model: str, prompt: str, images: list[Image.Image]) -> str:
     def go() -> str:
         r = client.models.generate_content(
             model=model, contents=[prompt, *images],
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0))
+            config=types.GenerateContentConfig(response_mime_type="application/json"))  # no temperature: Gemini 3.5+ rejects it
         return r.text or ""
     return _retry(go)
 
@@ -295,8 +295,32 @@ def _call_gemini(prompt: str, images: list[Image.Image]) -> str:
 
 
 def _call_groq(prompt: str, images: list[Image.Image]) -> str:
+    """Qwen 3.8 27B (vision) on Groq. Instruct mode (no thinking) gives direct JSON for transcription."""
     from groq import Groq
     client = Groq(api_key=os.environ["GROQ_API_KEY"])
+    content: list[dict] = [{"type": "text", "text": prompt}]
+    for im in images[:3]:  # Groq allows at most 3 images per request
+        buf = io.BytesIO()
+        im.convert("RGB").save(buf, "JPEG", quality=90)
+        content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()}})
+    model = os.getenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b")
+
+    def go() -> str:
+        kw: dict[str, Any] = dict(model=model, messages=[{"role": "user", "content": content}], temperature=0.2,
+                                  max_completion_tokens=8192, response_format={"type": "json_object"})
+        try:
+            r = client.chat.completions.create(extra_body={"reasoning_effort": "none"}, **kw)
+        except Exception as e:
+            if getattr(e, "status_code", None) != 400:
+                raise
+            r = client.chat.completions.create(**kw)  # model rejected reasoning_effort: retry plain
+        return r.choices[0].message.content or ""
+    return _retry(go)
+
+
+def _call_qwen(prompt: str, images: list[Image.Image]) -> str:
+    """Qwen3.8 27B (vision-language) through OpenRouter's OpenAI-compatible API."""
+    import requests
     content: list[dict] = [{"type": "text", "text": prompt}]
     for im in images[:5]:
         buf = io.BytesIO()
@@ -304,33 +328,43 @@ def _call_groq(prompt: str, images: list[Image.Image]) -> str:
         content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()}})
 
     def go() -> str:
-        r = client.chat.completions.create(
-            model=os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"),
-            messages=[{"role": "user", "content": content}], temperature=0,
-            response_format={"type": "json_object"})
-        return r.choices[0].message.content or ""
+        r = requests.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"], "Content-Type": "application/json"},
+            json={"model": os.getenv("QWEN_MODEL", "qwen/qwen3.8-27b"),
+                  "messages": [{"role": "user", "content": content}],
+                  "temperature": 0, "response_format": {"type": "json_object"}},
+            timeout=180)
+        if r.status_code >= 400:
+            e = RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+            e.code = r.status_code  # type: ignore[attr-defined]
+            raise e
+        return r.json()["choices"][0]["message"]["content"] or ""
     return _retry(go)
 
 
 def call_vision(prompt: str, images: Optional[list[Image.Image]] = None) -> str:
+    """Try providers in order. VISION_PROVIDER=gemini|groq|openrouter|auto (auto: Gemini, Groq, OpenRouter)."""
     images = images or []
+    pref = os.getenv("VISION_PROVIDER", "auto").lower()
+    providers = [("Gemini", "GOOGLE_API_KEY", _call_gemini), ("Groq", "GROQ_API_KEY", _call_groq),
+                 ("OpenRouter", "OPENROUTER_API_KEY", _call_qwen)]
+    providers.sort(key=lambda p: 0 if p[0].lower() == pref else 1)  # stable: preferred one first
     errors = []
-    if os.getenv("GOOGLE_API_KEY"):
+    for name, key, fn in providers:
+        if not os.getenv(key):
+            continue
         try:
-            return _call_gemini(prompt, images)
+            return fn(prompt, images)
         except Exception as e:
-            errors.append(f"Gemini: {type(e).__name__} {str(e)[:200]}")
-    if os.getenv("GROQ_API_KEY"):
-        try:
-            return _call_groq(prompt, images)
-        except Exception as e:
-            errors.append(f"Groq: {type(e).__name__} {str(e)[:200]}")
+            errors.append(f"{name}: {type(e).__name__} {str(e)[:200]}")
     if not errors:
-        raise RuntimeError("No API key configured. Set GOOGLE_API_KEY (or GROQ_API_KEY) in .env.")
-    raise RuntimeError("All vision providers failed (" + ", ".join(errors) + ").")
+        raise RuntimeError("No API key configured. Set GOOGLE_API_KEY and/or GROQ_API_KEY in Secrets.")
+    raise RuntimeError("All vision providers failed (" + "; ".join(errors) + ").")
 
 
 def parse_json(text: str) -> dict:
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
     t = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
     try:
         out = json.loads(t)
