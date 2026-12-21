@@ -17,8 +17,9 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (HRFlowable, Image as RLImage, Indenter, Paragraph,
-                                SimpleDocTemplate, Spacer, Table, TableStyle)
+from reportlab.platypus import (BaseDocTemplate, Frame, HRFlowable, Image as RLImage, Indenter,
+                                NextPageTemplate, PageTemplate, Paragraph, SimpleDocTemplate, Spacer,
+                                Table, TableStyle)
 
 ROOT = Path(__file__).resolve().parent
 FONT_DIR = ROOT / "fonts"
@@ -43,7 +44,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "footer_quote": "", "footer_author": "", "show_logo": True, "section_attempt": {},
 }
 PROFILE_PATH = ROOT / "branding" / "school_profile.json"
-LOGO_PATH = ROOT / "branding" / "school_logo.jpg"
+def _logo_path() -> Path | None:
+    for n in ("school_logo.png", "school_logo.jpg"):
+        if (ROOT / "branding" / n).exists():
+            return ROOT / "branding" / n
+    return None
+
+
+LOGO_PATH = _logo_path()
 
 
 def load_profile() -> dict:
@@ -198,31 +206,72 @@ def arrange_paper(questions: list[dict], visuals: list[dict], config: dict, meta
                          "formula": formula, "instructions": cfg["section_instructions"].get(t, ""),
                          "equal_marks": len(set(known)) <= 1, "marks_total": total, "questions": packed})
 
-    # flags
+    # ---- problems to check (shown in the UI, highlighted red in the preview PDF)
+    issues: list[dict] = []
+
+    def add(level: str, scope: str, msg: str, sec: str | None = None, qid: str | None = None, pos: str = "") -> None:
+        issues.append({"level": level, "scope": scope, "message": msg, "section": sec, "qid": qid, "pos": pos})
+
     seen: dict[str, str] = {}
-    duplicates = []
+    dups: dict[str, str] = {}
     for q in questions:
         key = _norm_text(q.get("text"))
         if key and len(key) > 8:
             if key in seen:
-                duplicates.append([seen[key], q["question_id"]])
+                dups[q["question_id"]] = seen[key]
             else:
                 seen[key] = q["question_id"]
-    for a, b in duplicates:
-        warnings.append(f"Possible duplicate questions: {a} and {b} (kept both).")
-    missing = [q["question_id"] for q in questions if _marks_of(q) is None]
-    if missing:
-        warnings.append(f"{len(missing)} question(s) have no marks on the paper (left blank, not invented).")
     grand = sum(s["marks_total"] for s in sections)
     mm_ = cfg.get("maximum_marks")
-    if mm_ not in (None, "") and not missing:
+    if mm_ not in (None, ""):
         try:
-            if abs(float(mm_) - grand) > 1e-6:
-                warnings.append(f"Question marks total {fmt_marks(grand)} but maximum marks is {fmt_marks(mm_)}.")
+            diff = float(mm_) - grand
+            if abs(diff) > 1e-6:
+                add("error", "paper", f"Total marks is {fmt_frac(mm_)} but the questions add up to {fmt_frac(grand)} "
+                                      f"({'short by' if diff > 0 else 'over by'} {fmt_frac(abs(diff))}).", pos="Paper")
         except (TypeError, ValueError):
-            warnings.append("Maximum marks is not a number.")
-    return {"config": cfg, "sections": sections, "warnings": warnings,
-            "duplicates": duplicates, "total_marks": grand, "question_count": n}
+            add("error", "paper", "Maximum marks is not a number.", pos="Paper")
+    pos_of: dict[str, str] = {}
+    for sec, t in zip(sections, order):
+        raws = buckets[t]
+        for i, (pq, rq) in enumerate(zip(sec["questions"], raws)):
+            letter = (chr(97 + i) if i < 26 else str(i + 1)) + ")"
+            pos = f"Section {sec['letter']} · {letter}"
+            pos_of[pq["question_id"]] = pos
+            pq["letter"], pq["pos"], pq["issues"] = letter, pos, []
+
+            def qadd(level: str, msg: str, _pq=pq, _sec=sec, _pos=pos) -> None:
+                _pq["issues"].append({"level": level, "message": msg})
+                add(level, "question", msg, _sec["letter"], _pq["question_id"], _pos)
+            if not (rq.get("text") or "").strip():
+                qadd("error", "question text is empty")
+            if _marks_of(rq) is None:
+                qadd("error", "marks not found")
+            if t == "mcq" and len(rq.get("options") or []) < 2:
+                qadd("error", f"needs at least 2 options (found {len(rq.get('options') or [])})")
+            if rq.get("needs_review") or (rq.get("confidence") or 1) < 0.7:
+                note = (rq.get("uncertainty_notes") or "").strip()
+                qadd("warn", "handwriting may be misread" + (f": {note[:60]}" if note else ""))
+        if sec["attempt"] and sec["attempt"] > len(sec["questions"]):
+            add("warn", "section", f"'attempt any {sec['attempt']}' but only {len(sec['questions'])} question(s)", sec["letter"], pos=f"Section {sec['letter']}")
+        known = {m for m in (_marks_of(q) for q in raws) if m is not None}
+        if len(known) > 1 and not sec["attempt"]:
+            add("warn", "section", "questions here have different marks (marks are shown per question)", sec["letter"], pos=f"Section {sec['letter']}")
+        if t == "match" and sec["questions"] and _match_rows(sec["questions"]) is None:
+            add("warn", "section", "could not build the Column A / Column B table: printed as plain lines", sec["letter"], pos=f"Section {sec['letter']}")
+    for qid, first in dups.items():
+        if qid in pos_of:
+            msg = f"looks like a duplicate of {pos_of.get(first, first)}"
+            for sec in sections:
+                for pq in sec["questions"]:
+                    if pq["question_id"] == qid:
+                        pq["issues"].append({"level": "warn", "message": msg})
+                        add("warn", "question", msg, sec["letter"], qid, pos_of[qid])
+    order_key = {"error": 0, "warn": 1}
+    issues.sort(key=lambda i: (order_key.get(i["level"], 2), i["scope"] != "paper"))
+    warnings = [f"{i['pos'] or 'Paper'}: {i['message']}" for i in issues]
+    return {"config": cfg, "sections": sections, "warnings": warnings, "issues": issues,
+            "duplicates": [[v, k] for k, v in dups.items()], "total_marks": grand, "question_count": n}
 
 
 # --------------------------------------------------------------------------- #
@@ -312,11 +361,11 @@ def _image_flowables(path: str | None, width_pct: float, avail_w: float, max_h: 
             Indenter(left=-10 * mm), Spacer(1, 3 * mm)]
 
 
-def build_pdf(paper: dict, out_path: str | Path) -> dict:
+def build_pdf(paper: dict, out_path: str | Path, highlight: bool = False) -> dict:
     """Render the arranged paper to an A4 PDF in the selected layout ('school' design or plain 'flat')."""
     if paper["config"].get("layout", "school") == "flat":
         return _build_pdf_flat(paper, out_path)
-    return _build_pdf_school(paper, out_path)
+    return _build_pdf_school(paper, out_path, highlight)
 
 
 def _build_pdf_flat(paper: dict, out_path: str | Path) -> dict:
@@ -458,7 +507,7 @@ def _match_rows(questions: list[dict]) -> list[tuple[str, str]] | None:
     return rows if len(rows) >= 2 else None
 
 
-def _build_pdf_school(paper: dict, out_path: str | Path) -> dict:
+def _build_pdf_school(paper: dict, out_path: str | Path, highlight: bool = False) -> dict:
     """School design: logo header, navy title bar, info box, lettered section bars, footer quote, page border."""
     fonts = register_fonts()
     cfg = paper["config"]
@@ -498,6 +547,17 @@ def _build_pdf_school(paper: dict, out_path: str | Path) -> dict:
     missing: list[str] = []
     story: list = []
     mk = lambda t: markup(t, fonts)
+    RED, AMBER, REDBG = "#c0172b", "#b45f06", colors.HexColor("#fde8ea")
+    issues_all = paper.get("issues", []) if highlight else []
+
+    def hl(body: str, q: dict) -> str:
+        """Preview only: colour a problem question red/amber and say what is wrong."""
+        qi = q.get("issues") or []
+        if not (highlight and qi):
+            return body
+        col = RED if any(i["level"] == "error" for i in qi) else AMBER
+        why = "; ".join(i["message"] for i in qi)
+        return f'<font color="{col}">{body}</font> <font color="{col}" size="8">[CHECK: {escape(why)}]</font>'
 
     # ---- header: logo + school name + address
     head_cell = []
@@ -507,7 +567,7 @@ def _build_pdf_school(paper: dict, out_path: str | Path) -> dict:
         if ln.strip():
             head_cell.append(Paragraph(mk(ln.strip()), st["addr"]))
     logo = None
-    if cfg.get("show_logo", True) and LOGO_PATH.exists():
+    if cfg.get("show_logo", True) and LOGO_PATH:
         logo = RLImage(str(LOGO_PATH), width=24 * mm, height=24 * mm)
     if head_cell:
         ht = Table([[logo or "", head_cell, ""]], colWidths=[28 * mm, avail - 56 * mm, 28 * mm])
@@ -540,6 +600,14 @@ def _build_pdf_school(paper: dict, out_path: str | Path) -> dict:
         story.append(it)
     if cfg.get("general_instructions"):
         story.append(Paragraph("<b>Instructions:</b> " + mk(cfg["general_instructions"]), st["ins"]))
+    paper_issues = [i for i in issues_all if i["scope"] == "paper"]
+    if paper_issues:
+        wb = Table([[[Paragraph(f'<font color="{RED}"><b>[CHECK]</b> {escape(i["message"])}</font>', st["info"])
+                      for i in paper_issues]]], colWidths=[avail])
+        wb.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), REDBG), ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor(RED)),
+                                ("ROUNDEDCORNERS", [4, 4, 4, 4]), ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        story += [Spacer(1, 2 * mm), wb]
     story.append(Spacer(1, 2 * mm))
 
     def option_block(opts: list[str], left: float) -> list:
@@ -565,12 +633,15 @@ def _build_pdf_school(paper: dict, out_path: str | Path) -> dict:
                                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
         bar = Table([[badge, Paragraph(mk(sec["name"]), st["bar"]), Paragraph(mk(sec["formula"]), st["barr"])]],
                     colWidths=[10 * mm, avail - 10 * mm - 42 * mm, 42 * mm])
-        bar.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), BAND), ("ROUNDEDCORNERS", [4, 4, 4, 4]),
+        sec_bad = [i for i in issues_all if i.get("section") == sec["letter"]]
+        bar.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), REDBG if sec_bad else BAND), ("ROUNDEDCORNERS", [4, 4, 4, 4]),
                                  ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (0, 0), 4),
                                  ("RIGHTPADDING", (-1, 0), (-1, 0), 6), ("TOPPADDING", (0, 0), (-1, -1), 2),
                                  ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
         bar.keepWithNext = 1
         story += [Spacer(1, 2.5 * mm), bar]
+        for si in [i for i in sec_bad if i["scope"] == "section"]:
+            story.append(Paragraph(f'<font color="{RED}" size="8.5"><b>[CHECK]</b> {escape(si["message"])}</font>', st["ins"]))
         story.append(Paragraph(mk(sec["instruction"]), st["q"], bulletText=f"Q{k}."))
         story[-1].keepWithNext = 1
 
@@ -591,12 +662,143 @@ def _build_pdf_school(paper: dict, out_path: str | Path) -> dict:
             body = text_of(q["text"], stype)
             if not sec["equal_marks"] and q["marks"] is not None:
                 body += f"&nbsp;&nbsp;<b>[{fmt_frac(q['marks'])}]</b>"
+            body = hl(body, q)
             if stype == "true_false":
                 row = Table([[Paragraph(body, st["cell"], bulletText=letter),
                               Paragraph("(" + "&nbsp;" * 16 + ")", st["tf"])]],
                             colWidths=[avail - 8 * mm - 26 * mm, 26 * mm], hAlign="LEFT")
                 row.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
                                          ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                                         ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+                story += [Indenter(left=8 * mm), row, Indenter(left=-8 * mm)]
+            else:
+                story.append(Paragraph(body, st["item"], bulletText=letter))
+            for v in q["visuals"]:
+                story += _image_flowables(v["path"], v["width_pct"], avail, max_img_h, missing)
+            if q["options"]:
+                story += option_block(q["options"], 14.5 * mm)
+            for j, s in enumerate(q["sub_questions"]):
+                lab = s["label"] or ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][j % 10] + ")"
+                story.append(Paragraph(text_of(s["text"], stype), st["sub"], bulletText=lab))
+                for v in s["visuals"]:
+                    story += _image_flowables(v["path"], v["width_pct"], avail, max_img_h, missing)
+                if s["options"]:
+                    story += option_block(s["options"], 21 * mm)
+
+    def border_and_footer(canvas, doc):
+        canvas.saveState()
+        canvas.setStrokeColor(NAVY)
+        canvas.setLineWidth(1)
+        canvas.roundRect(7 * mm, 7 * mm, W - 14 * mm, H - 14 * mm, 4 * mm)  # page border
+        canvas.setLineWidth(1.3)
+        canvas.line(LM, 21 * mm, W - RM, 21 * mm)
+        if cfg.get("footer_quote"):
+            canvas.setFillColor(NAVY)
+            canvas.setFont(B, 11)
+            canvas.drawCentredString(W / 2, 15.5 * mm, str(cfg["footer_quote"]))
+        canvas.setFillColor(GREY)
+        canvas.setFont(R, 8.5)
+        if cfg.get("footer_author"):
+            canvas.drawRightString(W - RM, 10.5 * mm, str(cfg["footer_author"]))
+        if cfg.get("page_numbering", True):
+            canvas.drawString(LM, 10.5 * mm, f"Page {doc.page}")
+        canvas.restoreState()
+
+    def first_page(canvas, doc):
+        border_and_footer(canvas, doc)
+
+    def later_page(canvas, doc):
+        """Continuation pages: small logo + school name so the logo is on every page."""
+        border_and_footer(canvas, doc)
+        canvas.saveState()
+        y = H - 21 * mm
+        if cfg.get("show_logo", True) and LOGO_PATH:
+            canvas.drawImage(str(LOGO_PATH), LM, y, width=12 * mm, height=12 * mm, mask="auto")
+        canvas.setFillColor(NAVY)
+        canvas.setFont(B, 13)
+        canvas.drawString(LM + 15 * mm, y + 4 * mm, str(cfg.get("school_name") or ""))
+        canvas.setStrokeColor(BOXLINE)
+        canvas.setLineWidth(0.8)
+        canvas.line(LM, y - 2 * mm, W - RM, y - 2 * mm)
+        canvas.restoreState()
+
+    def frame(top: float) -> Frame:
+        return Frame(LM, BM, avail, H - top - BM, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+
+    doc = BaseDocTemplate(str(out_path), pagesize=A4, title=cfg.get("exam_name") or "Question Paper", author="ANIKTRON")
+    doc.addPageTemplates([PageTemplate("first", [frame(TM)], onPage=first_page),
+                          PageTemplate("later", [frame(26 * mm)], onPage=later_page)])
+    doc.build([NextPageTemplate("later")] + story)
+    return {"path": str(out_path), "notes": _font_notes(fonts, paper, missing), "missing_visuals": missing}
+
+
+def _font_notes(fonts: dict, paper: dict, missing: list) -> list[str]:
+    notes = []
+    if not fonts["embedded"]:
+        notes.append("No TrueType body font found: using built-in Times (limited Unicode, not embedded). "
+                     "Install fonts-liberation (packages.txt) or put fonts/body-regular.ttf and body-bold.ttf.")
+    alltext = " ".join(q["text"] for s in paper["sections"] for q in s["questions"])
+    if _DEVA.search(alltext):
+        if not fonts["deva"]:
+            notes.append("Devanagari text found but no Devanagari font: put one at fonts/devanagari.ttf.")
+        else:
+            try:
+                import uharfbuzz  # noqa: F401
+                notes.append("Devanagari text present: shaped with HarfBuzz. Still check the PDF visually.")
+            except ImportError:
+                notes.append("Devanagari text present but uharfbuzz is not installed: matras/conjuncts may be "
+                             "mispositioned. Add uharfbuzz to requirements.txt.")
+    if missing:
+        notes.append(f"{len(missing)} diagram image(s) could not be loaded.")
+    return notes
+
+
+def render_pdf_pages(pdf_path: str | Path, dpi: int = 80, max_pages: int = 30) -> list[bytes]:
+    """PNG bytes for each PDF page (needs PyMuPDF)."""
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz  # older PyMuPDF
+    out = []
+    with fitz.open(str(pdf_path)) as d:
+        for i, p in enumerate(d):
+            if i >= max_pages:
+                break
+            out.append(p.get_pixmap(dpi=dpi).tobytes("png"))
+    return out
+
+
+def check_pdf(pdf_path: str | Path, paper: dict, build_info: dict) -> dict:
+    """Quality checks: page size, overflow, missing diagrams, numbering, marks."""
+    issues: list[str] = []
+    rep: dict[str, Any] = {"issues": issues, "notes": build_info.get("notes", [])}
+    nums = [q["display_number"] for s in paper["sections"] for q in s["questions"]]
+    if nums != list(range(1, len(nums) + 1)):
+        issues.append("Question numbering is not sequential.")
+    if build_info.get("missing_visuals"):
+        issues.append(f"Missing diagrams: {len(build_info['missing_visuals'])}")
+    issues += paper.get("warnings", [])
+    try:
+        try:
+            import pymupdf as fitz
+        except ImportError:
+            import fitz
+        with fitz.open(str(pdf_path)) as d:
+            rep["pages"] = len(d)
+            for i, p in enumerate(d, 1):
+                w, h = p.rect.width, p.rect.height
+                if abs(w - 595.28) > 2 or abs(h - 841.89) > 2:
+                    issues.append(f"Page {i} is not A4 ({w:.0f}x{h:.0f} pt).")
+                for b in p.get_text("blocks"):
+                    if b[2] > w - 40 or b[3] > h - 10:
+                        issues.append(f"Page {i}: content may touch or overflow the margin.")
+                        break
+    except ImportError:
+        rep["pages"] = None
+        issues.append("PyMuPDF not installed: page-size and overflow checks skipped.")
+    rep["ok"] = not any(not i.startswith(("Possible duplicate", "PyMuPDF")) for i in issues)
+    return rep
+"TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
                                          ("VALIGN", (0, 0), (-1, -1), "TOP")]))
                 story += [Indenter(left=8 * mm), row, Indenter(left=-8 * mm)]
             else:
