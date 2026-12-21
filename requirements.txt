@@ -12,3 +12,4 @@ python-docx>=1.1
 python-dotenv>=1.0
 pymupdf>=1.24
 requests>=2.31
+uharfbuzz>=0.40
