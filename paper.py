@@ -26,7 +26,7 @@ FONT_DIR = ROOT / "fonts"
 # --------------------------------------------------------------------------- #
 # Arrangement
 # --------------------------------------------------------------------------- #
-SECTION_ORDER = ["mcq", "fill_blank", "true_false", "match", "very_short", "short", "long", "other"]
+SECTION_ORDER = ["mcq", "fill_blank", "true_false", "very_short", "short", "long", "match", "other"]
 SECTION_TITLES = {
     "mcq": "Multiple Choice Questions", "fill_blank": "Fill in the Blanks",
     "true_false": "True or False", "match": "Match the Following",
@@ -38,7 +38,37 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "maximum_marks": None, "duration": "", "question_order": "by_type",
     "section_titles": {}, "section_instructions": {}, "general_instructions": "",
     "page_numbering": True,
+    # school design
+    "layout": "school", "section": "", "teacher": "", "contact": "", "address_lines": "",
+    "footer_quote": "", "footer_author": "", "show_logo": True, "section_attempt": {},
 }
+PROFILE_PATH = ROOT / "branding" / "school_profile.json"
+LOGO_PATH = ROOT / "branding" / "school_logo.jpg"
+
+
+def load_profile() -> dict:
+    """School details (address, teacher, quote...) from branding/school_profile.json, editable without code."""
+    import json
+    try:
+        return json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def fmt_frac(m: Any) -> str:
+    """2 -> '2', 0.5 -> '½', 1.5 -> '1½'."""
+    m = float(m)
+    whole, frac = int(m), m - int(m)
+    if abs(frac - 0.5) < 1e-9:
+        return f"{whole}½" if whole else "½"
+    return fmt_marks(m)
+
+
+DEFAULT_INSTRUCTION = {
+    "mcq": "Choose the correct answer.", "fill_blank": "Fill in the blanks.",
+    "true_false": "Write True or False.", "match": "Match Column A with Column B.",
+}
+_NUM_WORDS = {1: "ONE", 2: "TWO", 3: "THREE", 4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT"}
 
 
 def normalize_type(t: Any) -> str:
@@ -95,7 +125,7 @@ def fmt_marks(m: Any) -> str:
 def arrange_paper(questions: list[dict], visuals: list[dict], config: dict, metadata: dict | None = None) -> dict:
     """Group questions into sections and number them. Never edits wording or invents marks."""
     metadata = metadata or {}
-    cfg = {**DEFAULT_CONFIG, **{k: v for k, v in config.items() if v is not None}}
+    cfg = {**DEFAULT_CONFIG, **load_profile(), **{k: v for k, v in config.items() if v not in (None, "")}}
     for k_cfg, k_meta in [("school_name", "school_name"), ("exam_name", "exam_name"), ("class", "class"),
                           ("subject", "subject"), ("duration", "duration")]:
         if not cfg.get(k_cfg) and metadata.get(k_meta):
@@ -146,10 +176,27 @@ def arrange_paper(questions: list[dict], visuals: list[dict], config: dict, meta
         for q in buckets[t]:
             n += 1
             packed.append(pack(q, n))
-        total = sum(_marks_of(q) or 0 for q in buckets[t])
-        sections.append({"title": f"Section {chr(65 + idx)}: {titles[t]}", "type": t,
-                         "instructions": cfg["section_instructions"].get(t, ""),
-                         "marks_total": total, "questions": packed})
+        qs_ = buckets[t]
+        marks = [_marks_of(q) for q in qs_]
+        try:
+            attempt = int(cfg["section_attempt"].get(t) or 0) or None
+        except (TypeError, ValueError):
+            attempt = None
+        count = min(attempt, len(qs_)) if attempt else len(qs_)
+        known = [m for m in marks if m is not None]
+        formula, total = "", float(sum(known))
+        if len(known) == len(marks) and marks and len(set(marks)) == 1:
+            formula, total = f"{count} × {fmt_frac(marks[0])} = {fmt_frac(count * marks[0])}", count * marks[0]
+        elif len(known) == len(marks) and marks and not attempt:
+            formula = f"Total: {fmt_frac(total)}"
+        instr = cfg["section_instructions"].get(t) or DEFAULT_INSTRUCTION.get(t, "")
+        if not instr:
+            instr = (f"Answer any {_NUM_WORDS.get(count, str(count))} of the following."
+                     if attempt else "Answer the following questions.")
+        sections.append({"title": f"Section {chr(65 + idx)}: {titles[t]}", "letter": chr(65 + idx),
+                         "name": titles[t], "type": t, "instruction": instr, "attempt": attempt,
+                         "formula": formula, "instructions": cfg["section_instructions"].get(t, ""),
+                         "equal_marks": len(set(known)) <= 1, "marks_total": total, "questions": packed})
 
     # flags
     seen: dict[str, str] = {}
@@ -266,7 +313,13 @@ def _image_flowables(path: str | None, width_pct: float, avail_w: float, max_h: 
 
 
 def build_pdf(paper: dict, out_path: str | Path) -> dict:
-    """Render the arranged paper to an A4 PDF. Returns notes about fonts / missing diagrams."""
+    """Render the arranged paper to an A4 PDF in the selected layout ('school' design or plain 'flat')."""
+    if paper["config"].get("layout", "school") == "flat":
+        return _build_pdf_flat(paper, out_path)
+    return _build_pdf_school(paper, out_path)
+
+
+def _build_pdf_flat(paper: dict, out_path: str | Path) -> dict:
     fonts = register_fonts()
     cfg = paper["config"]
     out_path = Path(out_path)
@@ -370,6 +423,240 @@ def build_pdf(paper: dict, out_path: str | Path) -> dict:
     if missing:
         notes.append(f"{len(missing)} diagram image(s) could not be loaded.")
     return {"path": str(out_path), "notes": notes, "missing_visuals": missing}
+
+
+
+NAVY = colors.HexColor("#1c2f5c")
+BAND = colors.HexColor("#e6eaf4")
+BOXBG = colors.HexColor("#f4f6fb")
+BOXLINE = colors.HexColor("#c9d0e2")
+GREY = colors.HexColor("#555b6e")
+_ROMAN_B = re.compile(r"^(.*?\S)\s+(\((?:i|ii|iii|iv|v|vi|vii|viii|ix|x)\)\s.*)$", re.I)
+_BLANK = re.compile(r"_{2,}|\.{4,}|…+|-{4,}")
+
+
+def _split_match(text: str) -> tuple[str, str] | None:
+    t = (text or "").strip()
+    m = _ROMAN_B.match(t)
+    if m:
+        return m.group(1), m.group(2)
+    parts = re.split(r"\t+|\s{3,}|\s*\|\s*|\s+[–—]\s+", t, maxsplit=1)
+    return (parts[0].strip(), parts[1].strip()) if len(parts) == 2 and parts[0] and parts[1] else None
+
+
+def _match_rows(questions: list[dict]) -> list[tuple[str, str]] | None:
+    rows: list[tuple[str, str]] = []
+    for q in questions:
+        srcs = [s["text"] for s in q["sub_questions"]] or [ln for ln in q["text"].split("\n")[1:]] or []
+        if not srcs and len(questions) > 1:
+            srcs = [q["text"]]
+        for s in srcs:
+            r = _split_match(s)
+            if not r:
+                return None
+            rows.append(r)
+    return rows if len(rows) >= 2 else None
+
+
+def _build_pdf_school(paper: dict, out_path: str | Path) -> dict:
+    """School design: logo header, navy title bar, info box, lettered section bars, footer quote, page border."""
+    fonts = register_fonts()
+    cfg = paper["config"]
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    W, H = A4
+    LM = RM = 16 * mm
+    TM, BM = 15 * mm, 25 * mm
+    avail = W - LM - RM
+    max_img_h = (H - TM - BM) * 0.35
+    B, R = fonts["bold"], fonts["body"]
+    shape = 1 if fonts["embedded"] else 0
+
+    def S(name: str, **kw: Any) -> ParagraphStyle:
+        base = dict(fontName=R, fontSize=10, leading=12.5, shaping=shape, bulletFontName=R, bulletFontSize=10)
+        base.update(kw)
+        return ParagraphStyle(name, **base)
+
+    st = {
+        "school": S("school", fontName=B, fontSize=24, leading=28, alignment=1, textColor=NAVY),
+        "addr": S("addr", fontSize=9, leading=11, alignment=1, textColor=GREY),
+        "title": S("title", fontName=B, fontSize=13, leading=16, alignment=1, textColor=colors.white),
+        "info": S("info", fontSize=9.5, leading=12),
+        "ins": S("ins", fontSize=8.8, leading=11, textColor=GREY, spaceBefore=5, spaceAfter=2),
+        "bar": S("bar", fontName=B, fontSize=11.5, leading=14, textColor=NAVY),
+        "barr": S("barr", fontName=B, fontSize=11.5, leading=14, textColor=NAVY, alignment=2),
+        "badge": S("badge", fontName=B, fontSize=9.5, leading=11, textColor=colors.white, alignment=1),
+        "q": S("q", fontSize=10.2, leading=13, leftIndent=9 * mm, bulletIndent=0, bulletFontName=B, bulletFontSize=10.2, spaceBefore=3),
+        "item": S("item", leftIndent=14.5 * mm, bulletIndent=8 * mm, spaceBefore=2.5),
+        "cell": S("cell", leftIndent=6.5 * mm, bulletIndent=0),
+        "tf": S("tf", alignment=2),
+        "sub": S("sub", leftIndent=21 * mm, bulletIndent=14.5 * mm, spaceBefore=1.5),
+        "opt": S("opt", fontSize=9.8, leading=12),
+        "th": S("th", fontName=B, fontSize=9.5, leading=12),
+        "td": S("td", fontSize=9.5, leading=12),
+    }
+    missing: list[str] = []
+    story: list = []
+    mk = lambda t: markup(t, fonts)
+
+    # ---- header: logo + school name + address
+    head_cell = []
+    if cfg.get("school_name"):
+        head_cell.append(Paragraph(mk(cfg["school_name"]), st["school"]))
+    for ln in str(cfg.get("address_lines") or "").split("\n"):
+        if ln.strip():
+            head_cell.append(Paragraph(mk(ln.strip()), st["addr"]))
+    logo = None
+    if cfg.get("show_logo", True) and LOGO_PATH.exists():
+        logo = RLImage(str(LOGO_PATH), width=24 * mm, height=24 * mm)
+    if head_cell:
+        ht = Table([[logo or "", head_cell, ""]], colWidths=[28 * mm, avail - 56 * mm, 28 * mm])
+        ht.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                                ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+        story += [ht, Spacer(1, 3 * mm)]
+
+    # ---- navy title bar
+    title = " • ".join(x for x in [str(cfg.get("exam_name") or "").upper(), str(cfg.get("subject") or "").upper()] if x)
+    if title:
+        tb = Table([[Paragraph(mk(title), st["title"])]], colWidths=[avail])
+        tb.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), NAVY), ("ROUNDEDCORNERS", [8, 8, 8, 8]),
+                                ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        story += [tb, Spacer(1, 3 * mm)]
+
+    # ---- info box
+    mm_ = cfg.get("maximum_marks")
+    fields = [("Class", cfg.get("class")), ("Section", cfg.get("section")),
+              ("Max. Marks", fmt_marks(mm_) if mm_ not in (None, "") else ""),
+              ("Teacher", cfg.get("teacher")), ("Contact", cfg.get("contact")), ("Time", cfg.get("duration"))]
+    cells = [Paragraph(f"<b>{escape(l)}:</b> {mk(str(v))}", st["info"]) for l, v in fields if v]
+    if cells:
+        rows = [cells[i:i + 3] + [""] * (3 - len(cells[i:i + 3])) for i in range(0, len(cells), 3)]
+        it = Table(rows, colWidths=[avail * 0.30, avail * 0.40, avail * 0.30])
+        it.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), BOXBG), ("BOX", (0, 0), (-1, -1), 0.7, BOXLINE),
+                                ("ROUNDEDCORNERS", [6, 6, 6, 6]), ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                                ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+        story.append(it)
+    if cfg.get("general_instructions"):
+        story.append(Paragraph("<b>Instructions:</b> " + mk(cfg["general_instructions"]), st["ins"]))
+    story.append(Spacer(1, 2 * mm))
+
+    def option_block(opts: list[str], left: float) -> list:
+        n, longest = len(opts), max(len(o) for o in opts)
+        cols = 4 if (n <= 4 and longest <= 24) else 2 if longest <= 52 else 1
+        rows = [[Paragraph(mk(o), st["opt"]) for o in opts[i:i + cols]] for i in range(0, n, cols)]
+        rows = [r + [""] * (cols - len(r)) for r in rows]
+        w = (avail - left) / cols
+        t = Table(rows, colWidths=[w] * cols, hAlign="LEFT")
+        t.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+                               ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]))
+        return [Indenter(left=left), t, Indenter(left=-left)]
+
+    def text_of(t: str, sec_type: str) -> str:
+        return mk(_BLANK.sub("_" * 22, t)) if sec_type == "fill_blank" else mk(t)
+
+    for k, sec in enumerate(paper["sections"], 1):
+        # section bar: [A] Title ........ 7 × 1 = 7
+        badge = Table([[Paragraph(sec["letter"], st["badge"])]], colWidths=[6.2 * mm], rowHeights=[6.2 * mm])
+        badge.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), NAVY), ("ROUNDEDCORNERS", [2, 2, 2, 2]),
+                                   ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                                   ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+        bar = Table([[badge, Paragraph(mk(sec["name"]), st["bar"]), Paragraph(mk(sec["formula"]), st["barr"])]],
+                    colWidths=[10 * mm, avail - 10 * mm - 42 * mm, 42 * mm])
+        bar.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), BAND), ("ROUNDEDCORNERS", [4, 4, 4, 4]),
+                                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (0, 0), 4),
+                                 ("RIGHTPADDING", (-1, 0), (-1, 0), 6), ("TOPPADDING", (0, 0), (-1, -1), 2),
+                                 ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+        bar.keepWithNext = 1
+        story += [Spacer(1, 2.5 * mm), bar]
+        story.append(Paragraph(mk(sec["instruction"]), st["q"], bulletText=f"Q{k}."))
+        story[-1].keepWithNext = 1
+
+        stype, qs_ = sec["type"], sec["questions"]
+        rows = _match_rows(qs_) if stype == "match" else None
+        if rows:
+            data = [[Paragraph("Column A", st["th"]), Paragraph("Column B", st["th"])]] + \
+                   [[Paragraph(mk(a), st["td"]), Paragraph(mk(b), st["td"])] for a, b in rows]
+            mt = Table(data, colWidths=[avail * 0.30, avail * 0.38], hAlign="LEFT")
+            mt.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#8e98bd")),
+                                    ("BACKGROUND", (0, 0), (-1, 0), BAND), ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                                    ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+            story += [Spacer(1, 1.5 * mm), Indenter(left=9 * mm), mt, Indenter(left=-9 * mm), Spacer(1, 2 * mm)]
+            continue
+
+        for i, q in enumerate(qs_):
+            letter = (chr(97 + i) if i < 26 else str(i + 1)) + ")"
+            body = text_of(q["text"], stype)
+            if not sec["equal_marks"] and q["marks"] is not None:
+                body += f"&nbsp;&nbsp;<b>[{fmt_frac(q['marks'])}]</b>"
+            if stype == "true_false":
+                row = Table([[Paragraph(body, st["cell"], bulletText=letter),
+                              Paragraph("(" + "&nbsp;" * 16 + ")", st["tf"])]],
+                            colWidths=[avail - 8 * mm - 26 * mm, 26 * mm], hAlign="LEFT")
+                row.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                                         ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                                         ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+                story += [Indenter(left=8 * mm), row, Indenter(left=-8 * mm)]
+            else:
+                story.append(Paragraph(body, st["item"], bulletText=letter))
+            for v in q["visuals"]:
+                story += _image_flowables(v["path"], v["width_pct"], avail, max_img_h, missing)
+            if q["options"]:
+                story += option_block(q["options"], 14.5 * mm)
+            for j, s in enumerate(q["sub_questions"]):
+                lab = s["label"] or ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][j % 10] + ")"
+                story.append(Paragraph(text_of(s["text"], stype), st["sub"], bulletText=lab))
+                for v in s["visuals"]:
+                    story += _image_flowables(v["path"], v["width_pct"], avail, max_img_h, missing)
+                if s["options"]:
+                    story += option_block(s["options"], 21 * mm)
+
+    def decorate(canvas, doc):
+        canvas.saveState()
+        canvas.setStrokeColor(NAVY)
+        canvas.setLineWidth(1)
+        canvas.roundRect(7 * mm, 7 * mm, W - 14 * mm, H - 14 * mm, 4 * mm)  # page border
+        canvas.setLineWidth(1.3)
+        canvas.line(LM, 21 * mm, W - RM, 21 * mm)
+        if cfg.get("footer_quote"):
+            canvas.setFillColor(NAVY)
+            canvas.setFont(B, 11)
+            canvas.drawCentredString(W / 2, 15.5 * mm, str(cfg["footer_quote"]))
+        canvas.setFillColor(GREY)
+        canvas.setFont(R, 8.5)
+        if cfg.get("footer_author"):
+            canvas.drawRightString(W - RM, 10.5 * mm, str(cfg["footer_author"]))
+        if cfg.get("page_numbering", True):
+            canvas.drawString(LM, 10.5 * mm, f"Page {doc.page}")
+        canvas.restoreState()
+
+    doc = SimpleDocTemplate(str(out_path), pagesize=A4, leftMargin=LM, rightMargin=RM, topMargin=TM,
+                            bottomMargin=BM, title=cfg.get("exam_name") or "Question Paper", author="ANIKTRON")
+    doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
+    return {"path": str(out_path), "notes": _font_notes(fonts, paper, missing), "missing_visuals": missing}
+
+
+def _font_notes(fonts: dict, paper: dict, missing: list) -> list[str]:
+    notes = []
+    if not fonts["embedded"]:
+        notes.append("No TrueType body font found: using built-in Times (limited Unicode, not embedded). "
+                     "Install fonts-liberation (packages.txt) or put fonts/body-regular.ttf and body-bold.ttf.")
+    alltext = " ".join(q["text"] for s in paper["sections"] for q in s["questions"])
+    if _DEVA.search(alltext):
+        if not fonts["deva"]:
+            notes.append("Devanagari text found but no Devanagari font: put one at fonts/devanagari.ttf.")
+        else:
+            try:
+                import uharfbuzz  # noqa: F401
+                notes.append("Devanagari text present: shaped with HarfBuzz. Still check the PDF visually.")
+            except ImportError:
+                notes.append("Devanagari text present but uharfbuzz is not installed: matras/conjuncts may be "
+                             "mispositioned. Add uharfbuzz to requirements.txt.")
+    if missing:
+        notes.append(f"{len(missing)} diagram image(s) could not be loaded.")
+    return notes
 
 
 def render_pdf_pages(pdf_path: str | Path, dpi: int = 80, max_pages: int = 30) -> list[bytes]:
