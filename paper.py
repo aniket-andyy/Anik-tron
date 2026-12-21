@@ -200,13 +200,25 @@ _FONT_CANDIDATES = {
 _fonts_cache: dict | None = None
 
 
+def _deva_candidates() -> list:
+    """Fixed paths first, then any Devanagari-capable .ttf installed on the system (Noto, Lohit, Mukta...)."""
+    cands: list = list(_FONT_CANDIDATES["deva"])
+    found: list[Path] = []
+    for root in ("/usr/share/fonts", "/usr/local/share/fonts", str(Path.home() / ".fonts")):
+        r = Path(root)
+        if r.exists():
+            found += [f for f in r.rglob("*.ttf") if re.search(r"devanagari|deva|mukta|hind|mangal|nirmala", f.name, re.I)]
+    found.sort(key=lambda f: ("[" in f.name or "VF" in f.name, "Regular" not in f.name, "UI" in f.name, len(f.name)))
+    return cands + found
+
+
 def register_fonts() -> dict:
     global _fonts_cache
     if _fonts_cache:
         return _fonts_cache
 
     def first(key: str, name: str) -> str | None:
-        for c in _FONT_CANDIDATES[key]:
+        for c in (_deva_candidates() if key == "deva" else _FONT_CANDIDATES[key]):
             if Path(c).exists():
                 try:
                     pdfmetrics.registerFont(TTFont(name, str(c)))
@@ -280,6 +292,9 @@ def build_pdf(paper: dict, out_path: str | Path) -> dict:
                               bulletIndent=11 * mm, bulletFontName=R, bulletFontSize=11, spaceBefore=2),
         "subopt": ParagraphStyle("subopt", fontName=R, fontSize=11, leading=14, leftIndent=26 * mm),
     }
+    shape = 1 if fonts["embedded"] else 0  # complex-script shaping (uses uharfbuzz when installed)
+    for _st in st.values():
+        _st.shaping = shape
     missing: list[str] = []
     story: list = []
     if cfg.get("school_name"):
@@ -346,8 +361,12 @@ def build_pdf(paper: dict, out_path: str | Path) -> dict:
         if not fonts["deva"]:
             notes.append("Devanagari text found but no Devanagari font: put one at fonts/devanagari.ttf.")
         else:
-            notes.append("Devanagari text present: ReportLab does not shape complex scripts (matra/conjunct "
-                         "positioning may be wrong). Check the PDF visually before printing.")
+            try:
+                import uharfbuzz  # noqa: F401
+                notes.append("Devanagari text present: shaped with HarfBuzz. Still check the PDF visually.")
+            except ImportError:
+                notes.append("Devanagari text present but uharfbuzz is not installed: matras/conjuncts may be "
+                             "mispositioned. Add uharfbuzz to requirements.txt.")
     if missing:
         notes.append(f"{len(missing)} diagram image(s) could not be loaded.")
     return {"path": str(out_path), "notes": notes, "missing_visuals": missing}
@@ -398,3 +417,4 @@ def check_pdf(pdf_path: str | Path, paper: dict, build_info: dict) -> dict:
         issues.append("PyMuPDF not installed: page-size and overflow checks skipped.")
     rep["ok"] = not any(not i.startswith(("Possible duplicate", "PyMuPDF")) for i in issues)
     return rep
+ 
