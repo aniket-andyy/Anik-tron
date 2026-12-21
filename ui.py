@@ -1,15 +1,11 @@
-"""ANIK-TRON Streamlit interface (WhatsApp-inspired, modern). Run with:  streamlit run ui.py
-
-Images (either next to this file or in an assets/ folder):  school_logo.png  and  developer.png
-"""
+"""ANIKTRON Streamlit interface. Run with:  streamlit run ui.py"""
 from __future__ import annotations
 
-import base64
-import html
 import json
-import os
 from copy import deepcopy
 from pathlib import Path
+
+import os
 
 import streamlit as st
 
@@ -28,130 +24,67 @@ except Exception:
 import main as backend
 import paper
 
-HERE = Path(__file__).parent
-SCHOOL_NAME = "SN CBSE BIRPUR, SUPAUL"
-APP_NAME = "ANIK-TRON"
-APP_TAGLINE = "a Question Scanner to PDF"
-DEV_NAME = "ANIKET SHARMA"
-GITHUB_URL = "https://github.com/aniket-andyy"
-LINKEDIN_URL = ("https://www.linkedin.com/in/aniket-sharma-42a700418"
-                "?utm_source=share_via&utm_content=profile&utm_medium=member_android")
+from pathlib import Path as _P
+BRAND_DIR = _P(__file__).resolve().parent / "branding"
+try:
+    from PIL import Image as _PILImage
+    _icon = _PILImage.open(BRAND_DIR / "school_logo.jpg")
+except Exception:
+    _icon = "🟩"
+st.set_page_config(page_title="ANIK-TRON · SN CBSE Birpur", page_icon=_icon, layout="centered")
 
-st.set_page_config(page_title="ANIK-TRON", page_icon="🟩", layout="wide", initial_sidebar_state="collapsed")
-
-# ----------------------------------------------------------------------------- styling (WhatsApp design language)
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-:root{--wa-bg:#0b141a;--wa-panel:#111b21;--wa-bar:#202c33;--wa-line:#2a3942;--wa-green:#00a884;--wa-green2:#25d366;
---wa-out:#005c4b;--wa-text:#e9edef;--wa-mute:#8696a0;--wa-blue:#53bdeb}
-html,body,[class*="css"],.stApp{font-family:'Plus Jakarta Sans','Segoe UI',Helvetica,Arial,sans-serif}
-.stApp{background:var(--wa-bg);
-background-image:radial-gradient(circle at 20% 10%,rgba(0,168,132,.07),transparent 40%),
-radial-gradient(circle at 85% 90%,rgba(83,189,235,.05),transparent 40%);color:var(--wa-text)}
-header[data-testid="stHeader"],#MainMenu,footer{visibility:hidden;height:0}
-.block-container{padding-top:0!important;padding-bottom:3rem;max-width:1100px}
-h1,h2,h3,h4{letter-spacing:-.01em;color:var(--wa-text)}
-p,label,span,li{color:inherit}
-[data-testid="stSidebar"]{background:var(--wa-panel);border-right:1px solid var(--wa-line)}
-
-/* top app bar */
-.wa-top{display:flex;align-items:center;gap:16px;background:var(--wa-bar);margin:0 -4rem 0;padding:14px 4rem;
-border-bottom:1px solid var(--wa-line);position:relative}
-.wa-top:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:linear-gradient(90deg,var(--wa-green),var(--wa-green2),var(--wa-blue))}
-.wa-logo{width:68px;height:68px;border-radius:50%;object-fit:cover;border:2px solid var(--wa-green);background:#f3f6a8;flex:none}
-.wa-school{font-size:clamp(1.25rem,3.4vw,2.2rem);font-weight:800;letter-spacing:.01em;line-height:1.1;color:#fff}
-.wa-school small{display:block;font-size:.78rem;font-weight:500;color:var(--wa-mute);letter-spacing:.08em;margin-top:4px;text-transform:uppercase}
-@media(max-width:900px){.wa-top{margin:0 -1rem;padding:12px 1rem}}
-
-/* hero */
-.hero{display:grid;grid-template-columns:1.25fr 1fr;gap:18px;margin:20px 0 8px}
-@media(max-width:760px){.hero{grid-template-columns:1fr}}
-.brand-card,.dev-card{border:1px solid var(--wa-line);border-radius:20px;padding:22px 24px;position:relative;overflow:hidden}
-.brand-card{background:linear-gradient(135deg,#0f2a26 0%,#111b21 60%)}
-.brand-card:before{content:"";position:absolute;width:240px;height:240px;right:-70px;top:-90px;border-radius:50%;
-background:radial-gradient(circle,rgba(37,211,102,.28),transparent 70%)}
-.brand{font-size:clamp(2.2rem,6vw,3.6rem);font-weight:800;letter-spacing:.04em;line-height:1;
-background:linear-gradient(90deg,#25d366,#00a884 45%,#53bdeb);-webkit-background-clip:text;background-clip:text;color:transparent}
-.tag{display:inline-block;margin-top:14px;padding:6px 14px;border-radius:999px;background:rgba(0,168,132,.15);
-border:1px solid rgba(0,168,132,.45);color:#7fe9c9;font-weight:600;font-size:.9rem}
-.sub{margin-top:12px;color:var(--wa-mute);font-size:.92rem}
-.dev-card{background:linear-gradient(160deg,#1a2830,#111b21);display:flex;gap:16px;align-items:center}
-.dev-ring{padding:3px;border-radius:50%;background:conic-gradient(#25d366,#53bdeb,#ff9f43,#25d366);flex:none}
-.dev-img{width:92px;height:92px;border-radius:50%;object-fit:cover;display:block;border:3px solid var(--wa-panel)}
-.dev-lab{font-size:.7rem;letter-spacing:.2em;color:var(--wa-green2);font-weight:700;text-transform:uppercase}
-.dev-name{font-size:clamp(1.3rem,3.4vw,1.9rem);font-weight:800;line-height:1.1;color:#fff;margin:4px 0 10px}
-.links{display:flex;gap:8px;flex-wrap:wrap}
-.pill{display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border-radius:999px;background:var(--wa-bar);
-border:1px solid var(--wa-line);color:var(--wa-text)!important;text-decoration:none!important;font-size:.82rem;font-weight:600;transition:.15s}
-.pill:hover{border-color:var(--wa-green);background:#16352f;transform:translateY(-1px)}
-.pill svg{width:15px;height:15px;fill:currentColor}
-
-/* pipeline progress line */
-.pipe{background:var(--wa-panel);border:1px solid var(--wa-line);border-radius:20px;padding:20px 22px 14px;margin:12px 0 16px}
-.pipe-track{position:relative;height:8px;margin:14px 38px 74px;border-radius:99px;background:var(--wa-line)}
-.pipe-fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:linear-gradient(90deg,#00a884,#25d366);
-transition:width .5s ease;box-shadow:0 0 12px rgba(37,211,102,.55)}
-.pdot{position:absolute;top:50%;transform:translate(-50%,-50%);width:30px;height:30px;border-radius:50%;
-background:var(--wa-bar);border:2px solid var(--wa-line);display:flex;align-items:center;justify-content:center;
-font-size:.78rem;font-weight:700;color:var(--wa-mute)}
-.pdot.done{background:var(--wa-green);border-color:var(--wa-green);color:#06231c}
-.pdot.active{background:#0b141a;border-color:var(--wa-green2);color:var(--wa-green2);animation:pulse 1.6s infinite}
-@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(37,211,102,.55)}100%{box-shadow:0 0 0 14px rgba(37,211,102,0)}}
-.plab{position:absolute;top:26px;transform:translateX(-50%);width:92px;text-align:center;font-size:.74rem;font-weight:600;
-color:var(--wa-mute);line-height:1.15}
-.plab.on{color:#fff}
-.pnote{text-align:center;color:var(--wa-mute);font-size:.82rem;margin-top:0;padding:10px 0 6px;border-top:1px solid var(--wa-line)}
-.pnote b{color:var(--wa-blue)}
-
-/* chat bubbles */
-.bub{max-width:640px;padding:10px 14px 8px;border-radius:12px;margin:8px 0;font-size:.95rem;line-height:1.45;position:relative}
-.bub.in{background:var(--wa-bar);border-top-left-radius:2px}
-.bub.out{background:var(--wa-out);border-top-right-radius:2px;margin-left:auto}
-.bub .t{display:block;text-align:right;font-size:.68rem;color:var(--wa-mute);margin-top:3px}
-.bub .t .tick{color:var(--wa-blue)}
-
-/* chat list rows */
-.wa-row{display:flex;align-items:center;gap:14px;padding:10px 4px;border-bottom:1px solid var(--wa-line)}
-.wa-av{width:48px;height:48px;border-radius:50%;background:linear-gradient(135deg,#00a884,#128c7e);display:flex;
-align-items:center;justify-content:center;font-weight:800;color:#fff;font-size:1.15rem;flex:none}
-.wa-meta{flex:1;min-width:0}
-.wa-name{font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wa-sub{font-size:.8rem;color:var(--wa-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wa-st{text-align:right;font-size:.78rem;color:var(--wa-mute);flex:none}
-.stat{background:var(--wa-panel);border:1px solid var(--wa-line);border-radius:16px;padding:14px 16px}
-.stat .n{font-size:1.9rem;font-weight:800;color:var(--wa-green2);line-height:1}
-.stat .l{font-size:.78rem;color:var(--wa-mute);margin-top:4px}
-
+.stApp{background:#efeae2}
+.block-container{max-width:760px;padding-top:3.2rem;padding-bottom:3rem}
+header[data-testid="stHeader"]{background:transparent}
+html,body,[class*="css"]{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+/* header */
+.wa-header{background:linear-gradient(135deg,#008069,#00a884);color:#fff;border-radius:18px;padding:16px 18px;
+  display:flex;gap:14px;align-items:center;box-shadow:0 4px 14px rgba(0,128,105,.25)}
+.wa-logo{width:62px;height:62px;border-radius:50%;object-fit:cover;border:3px solid #fff;background:#fff;flex:none}
+.wa-title{font-size:1.45rem;font-weight:800;line-height:1.15;letter-spacing:.01em;color:#fff}
+.wa-sub{font-size:.85rem;color:#d9fdd3;margin-top:3px;letter-spacing:.03em}
+/* stepper */
+.stepper{position:relative;display:flex;margin:16px 0 10px;background:#fff;border-radius:16px;padding:14px 4px 10px;
+  box-shadow:0 1px 2px rgba(11,20,26,.15)}
+.track{position:absolute;top:28px;left:10%;right:10%;height:4px;background:#d1d7db;border-radius:4px}
+.fill{height:100%;background:#00a884;border-radius:4px;transition:width .6s ease}
+.stp{flex:1;text-align:center;position:relative;z-index:1}
+.dot{width:32px;height:32px;line-height:32px;border-radius:50%;margin:0 auto;font-weight:700;font-size:.85rem;background:#d1d7db;color:#fff}
+.stp.done .dot{background:#00a884}
+.stp.now .dot{background:#00a884;box-shadow:0 0 0 5px rgba(0,168,132,.25);animation:pulse 1.4s infinite}
+.stp.fail .dot{background:#ea0038;box-shadow:0 0 0 5px rgba(234,0,56,.2)}
+.lbl{font-size:.7rem;color:#667781;margin-top:5px}
+.stp.now .lbl,.stp.fail .lbl{color:#111b21;font-weight:700}
+@keyframes pulse{50%{box-shadow:0 0 0 9px rgba(0,168,132,.08)}}
+/* hero + developer */
+.hero{background:#fff;border-radius:6px 18px 18px 18px;padding:18px 20px;margin:8px 0;box-shadow:0 1px 2px rgba(11,20,26,.15)}
+.wordmark{font-size:2.3rem;font-weight:900;letter-spacing:.08em;line-height:1;
+  background:linear-gradient(90deg,#008069,#25d366);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tagline{color:#667781;margin-top:6px;font-size:.95rem}
+.dev{display:flex;gap:16px;align-items:center;background:#fff;border-radius:18px;padding:16px 18px;margin:10px 0;
+  box-shadow:0 1px 2px rgba(11,20,26,.15)}
+.dev-av{width:84px;height:84px;border-radius:50%;object-fit:cover;flex:none;padding:3px;
+  background:linear-gradient(135deg,#25d366,#008069)}
+.dev-label{font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;color:#667781;font-weight:700}
+.dev-name{font-size:1.55rem;font-weight:900;color:#111b21;line-height:1.1;margin:2px 0 8px}
+.pill{display:inline-block;padding:5px 14px;margin:0 6px 4px 0;border-radius:999px;background:#d9fdd3;color:#075e54!important;
+  font-weight:700;font-size:.8rem;text-decoration:none!important;border:1px solid #b7e8b0}
+.pill:hover{background:#25d366;color:#fff!important}
+.dev.sm .dev-av{width:52px;height:52px}.dev.sm .dev-name{font-size:1.15rem;margin-bottom:4px}
 /* streamlit widgets */
-.stButton>button,.stDownloadButton>button{border-radius:999px;border:1px solid var(--wa-line);background:var(--wa-bar);
-color:var(--wa-text);font-weight:600;padding:.45rem 1.1rem;transition:.15s}
-.stButton>button:hover,.stDownloadButton>button:hover{border-color:var(--wa-green);color:#fff}
-.stButton>button[kind="primary"],.stDownloadButton>button[kind="primary"]{background:var(--wa-green);border:0;color:#04201a;font-weight:700}
-.stButton>button[kind="primary"]:hover{background:var(--wa-green2);color:#04201a}
-.stTextInput input,.stTextArea textarea,.stNumberInput input,div[data-baseweb="select"]>div{background:var(--wa-bar)!important;
-color:var(--wa-text)!important;border:1px solid var(--wa-line)!important;border-radius:12px!important}
-[data-testid="stExpander"]{background:var(--wa-panel);border:1px solid var(--wa-line);border-radius:14px}
-[data-testid="stMetric"]{background:var(--wa-panel);border:1px solid var(--wa-line);border-radius:16px;padding:12px 16px}
-[data-testid="stMetricValue"]{color:var(--wa-green2)}
-[data-testid="stFileUploaderDropzone"]{border:2px dashed var(--wa-green);border-radius:18px;padding:2.2rem 1rem;background:var(--wa-panel)}
-.stTabs [data-baseweb="tab-list"]{gap:6px;border-bottom:1px solid var(--wa-line)}
-.stTabs [aria-selected="true"]{color:var(--wa-green2)!important}
-.stTabs [data-baseweb="tab-highlight"]{background:var(--wa-green2)}
-.stProgress>div>div>div>div{background:linear-gradient(90deg,#00a884,#25d366)}
-[data-testid="stAlert"]{border-radius:14px}
-
-/* top navigation pills (radio) */
-div[role="radiogroup"]{gap:6px;flex-wrap:wrap}
-div[role="radiogroup"] label{background:var(--wa-bar);border:1px solid var(--wa-line);border-radius:999px;padding:5px 15px;cursor:pointer}
-div[role="radiogroup"] label>div:first-child{display:none}
-div[role="radiogroup"] label:has(input:checked){background:var(--wa-green);border-color:var(--wa-green)}
-div[role="radiogroup"] label:has(input:checked) p{color:#04201a!important;font-weight:700}
-div[role="radiogroup"] label p{font-size:.85rem;font-weight:600}
+[data-testid="stMetric"]{background:#fff;border-radius:14px;padding:10px 14px;box-shadow:0 1px 2px rgba(11,20,26,.15)}
+[data-testid="stExpander"]{background:#fff;border:0;border-radius:14px;box-shadow:0 1px 2px rgba(11,20,26,.15)}
+.stButton>button,.stDownloadButton>button{border-radius:999px;font-weight:700}
+.stButton>button[kind="primary"],.stDownloadButton>button[kind="primary"]{background:#00a884;border:0;color:#fff}
+[data-testid="stFileUploaderDropzone"]{border:2px dashed #00a884;border-radius:16px;background:#fff;padding:2rem 1rem}
+[data-testid="stAlert"]{border-radius:12px}
+h1,h2,h3{color:#111b21}
 </style>""", unsafe_allow_html=True)
 
-PAGES = ["Dashboard", "Upload Workspace", "Extraction Workspace", "Arrangement Workspace",
-         "Human Approval Workspace", "Output Workspace"]
+PAGES = ["Home", "New Scan", "Extracted", "Arrange",
+         "Approve", "PDF"]
 STEP_LABELS = {"upload_node": "Validating upload", "preprocessing_node": "Preprocessing images",
                "extraction_node": "Extracting text", "visual_extraction_node": "Extracting diagrams",
                "merge_extraction_node": "Merging", "validation_node": "Validating",
@@ -160,98 +93,74 @@ STEP_LABELS = {"upload_node": "Validating upload", "preprocessing_node": "Prepro
                "pdf_generator_node": "Generating final PDF"}
 STEP_ORDER = list(STEP_LABELS)
 
-# pipeline stages shown in the middle progress line
-STAGES = ["Upload", "Extraction", "Arrangement", "Human Approval", "Output"]
-NODE_STAGE = {"upload_node": 0,
-              "preprocessing_node": 1, "extraction_node": 1, "visual_extraction_node": 1,
-              "merge_extraction_node": 1, "validation_node": 1, "extraction_retry_node": 1,
-              "arrangement_node": 2, "preview_node": 2,
-              "human_review_node": 3, "pdf_generator_node": 4}
-PAGE_STAGE = {"Upload Workspace": 0, "Extraction Workspace": 1, "Arrangement Workspace": 2,
-              "Human Approval Workspace": 3, "Output Workspace": 4}
-PAGE_LABEL = {"Dashboard": "Chats", "Upload Workspace": "Upload", "Extraction Workspace": "Extraction",
-              "Arrangement Workspace": "Arrangement", "Human Approval Workspace": "Human Approval",
-              "Output Workspace": "Output"}
-
-_STATUS: dict = {}  # per-run cache of job status
 
 
-# ----------------------------------------------------------------------------- ui building blocks
-ICON_GH = ('<svg viewBox="0 0 24 24"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-2c-3.2.7'
-           '-3.87-1.37-3.87-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 '
-           '3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 '
-           '3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 '
-           '5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>')
-ICON_LI = ('<svg viewBox="0 0 24 24"><path d="M20.45 20.45h-3.56v-5.57c0-1.33-.03-3.04-1.85-3.04-1.86 0-2.14 1.45-2.14 2.95v5.66H9.35V9'
-           'h3.41v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28ZM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 '
-           '0 4.12ZM7.12 20.45H3.56V9h3.56v11.45ZM22.22 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 '
-           '1.78-1.73V1.73C24 .77 23.2 0 22.22 0Z"/></svg>')
+import base64
+import html as _html
+
+GITHUB_URL = "https://github.com/aniket-andyy"
+LINKEDIN_URL = ("https://www.linkedin.com/in/aniket-sharma-42a700418?utm_source=share_via"
+                "&utm_content=profile&utm_medium=member_android")
+STAGES = ["Upload", "Extraction", "Arrangement", "Approval", "PDF"]
+# graph node that just finished -> stage that is running next
+NODE_STAGE = {"upload_node": 1, "preprocessing_node": 1, "extraction_node": 1, "visual_extraction_node": 1,
+              "merge_extraction_node": 1, "extraction_retry_node": 1, "validation_node": 2,
+              "arrangement_node": 2, "preview_node": 3, "human_review_node": 3, "pdf_generator_node": 5}
 
 
-def find_asset(stem: str) -> Path:
-    """Locate school_logo / developer image: next to ui.py, in assets/, or in the working folder (png/jpg/jpeg/webp)."""
-    for folder in (HERE, HERE / "assets", Path.cwd(), Path.cwd() / "assets"):
-        for ext in (".png", ".jpg", ".jpeg", ".webp"):
-            p = folder / f"{stem}{ext}"
-            if p.exists():
-                return p
-    return HERE / f"{stem}.png"
-
-
-def _b64(path: Path) -> str:
-    try:
-        mime = {".png": "image/png", ".webp": "image/webp"}.get(path.suffix.lower(), "image/jpeg")
-        return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()
-    except Exception:
+def img_uri(name: str) -> str:
+    p = BRAND_DIR / name
+    if not p.exists():
         return ""
+    return "data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode()
 
 
-def render_header() -> None:
-    logo = _b64(find_asset("school_logo"))
-    dev = _b64(find_asset("developer"))
-    top = (f'<div class="wa-top"><img class="wa-logo" src="{logo}" alt="logo">'
-           f'<div class="wa-school">{html.escape(SCHOOL_NAME)}<small>Question Paper Studio</small></div></div>')
-    hero = (f'<div class="hero"><div class="brand-card"><div class="brand">{html.escape(APP_NAME)}</div>'
-            f'<span class="tag">{html.escape(APP_TAGLINE)}</span>'
-            f'<div class="sub">Snap handwritten pages. Review like a chat. Get a clean, print-ready PDF.</div></div>'
-            f'<div class="dev-card"><div class="dev-ring"><img class="dev-img" src="{dev}" alt="developer"></div>'
-            f'<div><div class="dev-lab">Developer</div><div class="dev-name">{html.escape(DEV_NAME)}</div>'
-            f'<div class="links"><a class="pill" href="{html.escape(GITHUB_URL)}" target="_blank">{ICON_GH}GitHub</a>'
-            f'<a class="pill" href="{html.escape(LINKEDIN_URL)}" target="_blank">{ICON_LI}LinkedIn</a></div></div></div></div>')
-    st.markdown(top + hero, unsafe_allow_html=True)
+def header_html() -> str:
+    logo = img_uri("school_logo.jpg")
+    img = f'<img class="wa-logo" src="{logo}"/>' if logo else ""
+    return (f'<div class="wa-header">{img}<div><div class="wa-title">SN CBSE BIRPUR, SUPAUL</div>'
+            f'<div class="wa-sub">ANIK-TRON · a Question Scanner to PDF</div></div></div>')
 
 
-def pipeline_html(active: int, frac: float = 0.0, all_done: bool = False, note: str = "") -> str:
+def hero_html() -> str:
+    return ('<div class="hero"><div class="wordmark">ANIK-TRON</div>'
+            '<div class="tagline">a Question Scanner to PDF<br>Photo of a handwritten paper in, '
+            'print-ready question paper out.</div></div>')
+
+
+def dev_card_html(small: bool = False) -> str:
+    av = img_uri("developer.jpg")
+    img = f'<img class="dev-av" src="{av}"/>' if av else ""
+    return (f'<div class="dev{" sm" if small else ""}">{img}<div><div class="dev-label">Developer</div>'
+            f'<div class="dev-name">ANIKET SHARMA</div>'
+            f'<a class="pill" href="{_html.escape(GITHUB_URL)}" target="_blank">GitHub</a>'
+            f'<a class="pill" href="{_html.escape(LINKEDIN_URL)}" target="_blank">LinkedIn</a></div></div>')
+
+
+def stepper_html(active: int, failed: bool = False) -> str:
     n = len(STAGES)
-    if all_done:
-        pct = 100.0
-    elif active < 0:
-        pct = 0.0
-    else:
-        pct = max(0.0, min(100.0, (active + max(0.0, min(frac, 1.0))) / (n - 1) * 100))
-    dots = []
-    for i, label in enumerate(STAGES):
-        left = i / (n - 1) * 100
-        if all_done or (active >= 0 and i < active):
-            cls, inner = "done", "✓"
+    pct = min(active, n - 1) / (n - 1) * 100
+    items = []
+    for i, name in enumerate(STAGES):
+        if i < active:
+            cls, mark = "done", "✓"
         elif i == active:
-            cls, inner = "active", str(i + 1)
+            cls, mark = ("fail", "!") if failed else ("now", str(i + 1))
         else:
-            cls, inner = "", str(i + 1)
-        on = " on" if (all_done or (active >= 0 and i <= active)) else ""
-        dots.append(f'<div class="pdot {cls}" style="left:{left:.2f}%">{inner}</div>'
-                    f'<div class="plab{on}" style="left:{left:.2f}%">{html.escape(label)}</div>')
-    if not note:
-        note = ("<b>✓✓</b> All steps complete" if all_done else
-                f"Now: <b>{STAGES[active]}</b>" if active >= 0 else "Pick a chat or start a new paper")
-    return (f'<div class="pipe"><div class="pipe-track"><div class="pipe-fill" style="width:{pct:.1f}%"></div>'
-            f'{"".join(dots)}</div><div class="pnote">{note}</div></div>')
+            cls, mark = "todo", str(i + 1)
+        items.append(f'<div class="stp {cls}"><div class="dot">{mark}</div><div class="lbl">{name}</div></div>')
+    return f'<div class="stepper"><div class="track"><div class="fill" style="width:{pct}%"></div></div>{"".join(items)}</div>'
 
 
-def bubble(text: str, out: bool = False, tick: bool = False) -> None:
-    t = '<span class="t">now' + (' <span class="tick">✓✓</span>' if tick else "") + "</span>"
-    st.markdown(f'<div class="bub {"out" if out else "in"}">{text}{t}</div>', unsafe_allow_html=True)
-
+def stage_of(stt: dict | None) -> tuple[int, bool]:
+    if not stt or not stt.get("values"):
+        return 0, False
+    v = stt["values"]
+    if stt["status"] == "completed":
+        return 5, False
+    if stt["status"] == "awaiting_approval":
+        return (3, False) if v.get("arranged_paper") else (1, True)
+    return 1, False
 
 # ----------------------------------------------------------------------------- helpers
 def current_job() -> str | None:
@@ -268,38 +177,29 @@ def set_job(job_id: str) -> None:
 
 
 def run_with_progress(label: str, fn, *args, **kw):
-    bar = st.progress(0.0, text=label)
+    note = st.empty()
+    note.caption("⏳ " + label + "…")
 
     def on_step(node: str) -> None:
-        i = STEP_ORDER.index(node) + 1 if node in STEP_ORDER else 0
-        bar.progress(min(i / len(STEP_ORDER), 1.0), text=STEP_LABELS.get(node, node))
-        stage = NODE_STAGE.get(node)
-        if stage is not None and "PIPE" in globals():
-            group = [k for k, s in NODE_STAGE.items() if s == stage]
-            frac = (group.index(node) + 1) / len(group)
-            PIPE.markdown(pipeline_html(stage, frac * 0.9, note=f"<b>{html.escape(STEP_LABELS.get(node, node))}…</b>"),
-                          unsafe_allow_html=True)
+        SLOT.markdown(stepper_html(NODE_STAGE.get(node, 1)), unsafe_allow_html=True)
+        note.caption("⏳ " + STEP_LABELS.get(node, node) + "…")
     try:
         res = fn(*args, on_step=on_step, **kw)
-        bar.progress(1.0, text="Done")
+        note.empty()
         return res
     except Exception as e:
-        bar.empty()
+        note.empty()
+        SLOT.markdown(stepper_html(1, True), unsafe_allow_html=True)
         st.error(f"Processing failed: {type(e).__name__}: {str(e)[:300]}")
         return None
-    finally:
-        _STATUS.clear()
 
 
 def load_status() -> dict | None:
     j = current_job()
     if not j:
         return None
-    if j in _STATUS:
-        return _STATUS[j]
     try:
-        _STATUS[j] = backend.job_status(j)
-        return _STATUS[j]
+        return backend.job_status(j)
     except Exception as e:
         st.error(f"Could not load job: {e}")
         return None
@@ -325,7 +225,7 @@ def show_pdf(path: str | None, key: str) -> None:
 
 def need_review_state(stt: dict | None) -> bool:
     if not stt or stt["status"] != "awaiting_approval":
-        bubble("Nothing to review yet. Upload and scan a paper first 📷")
+        st.info("Nothing to review yet. Upload and scan a paper first.")
         return False
     return True
 
@@ -344,52 +244,48 @@ def no_paper(v: dict) -> bool:
         res = run_with_progress("Rescanning", backend.resume_job, current_job(), "reject", None, scan_instructions=note)
         if res:
             st.session_state.pop("wc_key", None)
-            goto("Extraction Workspace")
+            goto("Extracted")
     return True
 
 
 # ----------------------------------------------------------------------------- pages
 def page_dashboard() -> None:
-    bubble("Hi! 👋 Send me photos of a handwritten question paper and I'll turn them into a clean PDF.")
+    st.markdown(hero_html(), unsafe_allow_html=True)
+    st.markdown(dev_card_html(), unsafe_allow_html=True)
     jobs = backend.list_jobs()
-    stats = [("Papers", len(jobs)),
-             ("Awaiting review", sum(j.get("status") == "awaiting_approval" for j in jobs)),
-             ("Completed", sum(j.get("status") == "completed" for j in jobs))]
-    for col, (label, n) in zip(st.columns(3), stats):
-        col.markdown(f'<div class="stat"><div class="n">{n}</div><div class="l">{label}</div></div>',
-                     unsafe_allow_html=True)
-    st.write("")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Papers", len(jobs))
+    c2.metric("Awaiting review", sum(j.get("status") == "awaiting_approval" for j in jobs))
+    c3.metric("Completed", sum(j.get("status") == "completed" for j in jobs))
     if st.button("➕ New question paper", type="primary"):
         st.query_params.clear()
         st.session_state.pop("pages", None)
-        goto("Upload Workspace")
-    st.markdown("#### Chats")
+        goto("New Scan")
+    st.subheader("Recent projects")
     if not jobs:
-        bubble("No papers yet. Tap <b>New question paper</b> to start.")
-    status_txt = {"awaiting_approval": "🟠 Awaiting review", "completed": '<span style="color:#53bdeb">✓✓ Completed</span>',
-                  "running": "🔵 Running", "error": "🔴 Error"}
+        st.info("No projects yet.")
     for j in jobs[:15]:
-        name = str(j.get("name") or j["job_id"])
-        a, b = st.columns([8, 1.3])
-        a.markdown(
-            f'<div class="wa-row"><div class="wa-av">{html.escape(name[:1].upper())}</div>'
-            f'<div class="wa-meta"><div class="wa-name">{html.escape(name)}</div>'
-            f'<div class="wa-sub">{html.escape(str(j.get("subject", "")))} · {html.escape(j["job_id"])}'
-            f'{" · " + html.escape(str(j["error"])[:80]) if j.get("error") else ""}</div></div>'
-            f'<div class="wa-st">{html.escape(j["created"][:16].replace("T", " "))}<br>'
-            f'{status_txt.get(j.get("status"), html.escape(str(j.get("status", ""))))}</div></div>',
-            unsafe_allow_html=True)
-        if b.button("Open", key=f"open_{j['job_id']}"):
+        a, b, c, d = st.columns([4, 2, 2, 1])
+        a.write(f"**{j.get('name', j['job_id'])}**  \n`{j['job_id']}`")
+        b.write(j.get("subject", ""))
+        b.caption(j["created"][:16].replace("T", " "))
+        c.write({"awaiting_approval": "🟠 Awaiting review", "completed": "🟢 Completed", "running": "🔵 Running",
+                 "error": "🔴 Error"}.get(j.get("status"), j.get("status", "")))
+        if j.get("error"):
+            c.caption(j["error"])
+        if d.button("Open", key=f"open_{j['job_id']}"):
             set_job(j["job_id"])
-            goto("Output Workspace" if j.get("status") == "completed" else "Human Approval Workspace")
+            goto("PDF" if j.get("status") == "completed" else "Approve")
 
 
 def page_upload() -> None:
+    st.header("New Scan")
     pages: list[dict] = st.session_state.setdefault("pages", [])
     ctr = st.session_state.setdefault("uploader_ctr", 0)
-    bubble("📷 Upload the handwritten question paper pages (JPG, PNG, WEBP, TIFF). Several pages allowed.")
-    imgs = st.file_uploader("Drop images here", type=["jpg", "jpeg", "png", "webp", "tif", "tiff"],
-                            accept_multiple_files=True, key=f"img_up_{ctr}", label_visibility="collapsed")
+    st.markdown("### 📷 Upload handwritten question paper pages")
+    imgs = st.file_uploader("Drop images here (JPG, PNG, WEBP, TIFF). Several pages allowed.",
+                            type=["jpg", "jpeg", "png", "webp", "tif", "tiff"], accept_multiple_files=True,
+                            key=f"img_up_{ctr}")
     with st.expander("Or upload a DOCX / TXT question file"):
         docs = st.file_uploader("DOCX or TXT", type=["docx", "txt"], accept_multiple_files=True, key=f"doc_up_{ctr}")
     new = list(imgs or []) + list(docs or [])
@@ -431,7 +327,7 @@ def page_upload() -> None:
     name = c2.text_input("Project name")
     with st.expander("Paper settings (optional, can be changed later)"):
         a, b = st.columns(2)
-        school = a.text_input("School name", value=SCHOOL_NAME)
+        school = a.text_input("School name")
         exam = b.text_input("Exam name")
         cls = a.text_input("Class")
         dur = b.text_input("Duration")
@@ -447,13 +343,14 @@ def page_upload() -> None:
                                 scan_instructions=scan_note)
         if res:
             st.session_state.pop("pages", None)
-            goto("Extraction Workspace")
+            goto("Extracted")
 
 
 def page_extraction() -> None:
+    st.header("Extracted")
     stt = load_status()
     if not stt or not stt["values"]:
-        bubble("No job selected. Open a chat from the Dashboard.")
+        st.info("No job selected.")
         return
     v = stt["values"]
     qr = v.get("quality_report", {})
@@ -493,7 +390,7 @@ def page_extraction() -> None:
             if p.exists():
                 st.json(json.loads(p.read_text(encoding="utf-8")), expanded=False)
     if stt["status"] == "awaiting_approval" and st.button("Continue to arrangement ➜", type="primary"):
-        goto("Arrangement Workspace")
+        goto("Arrange")
 
 
 def working_copy(v: dict) -> tuple[list[dict], dict]:
@@ -548,6 +445,7 @@ def submit_edit(job: str, edits: dict) -> None:
 
 
 def page_arrangement() -> None:
+    st.header("Arrange")
     stt = load_status()
     if not need_review_state(stt):
         return
@@ -605,6 +503,7 @@ def diagram_editor(v: dict, wv: dict) -> None:
 
 
 def page_approval() -> None:
+    st.header("Approve")
     stt = load_status()
     if not need_review_state(stt):
         return
@@ -636,24 +535,24 @@ def page_approval() -> None:
     if c2.button("✅ Approve and generate PDF", type="primary", disabled=not ack):
         res = run_with_progress("Generating", backend.resume_job, job, "approve", {"questions": wq, "visuals": wv})
         if res:
-            goto("Output Workspace")
+            goto("PDF")
     with c3:
         note = st.text_input("Rescan instructions", key="rescan_note")
         if st.button("↩ Reject and rescan"):
             res = run_with_progress("Rescanning", backend.resume_job, job, "reject", None, scan_instructions=note)
             if res:
                 st.session_state.pop("wc_key", None)
-                goto("Extraction Workspace")
+                goto("Extracted")
 
 
 def page_output() -> None:
+    st.header("PDF")
     stt = load_status()
     if not stt or stt["status"] != "completed":
-        bubble("The final PDF appears here after approval.")
+        st.info("The final PDF appears here after approval.")
         return
     v = stt["values"]
     path = v["final_pdf_path"]
-    bubble("Your question paper is ready 🎉", tick=True)
     show_pdf(path, "final")
     st.download_button("⬇ Download PDF", Path(path).read_bytes(), file_name=Path(path).name,
                        mime="application/pdf", type="primary")
@@ -669,56 +568,49 @@ def page_output() -> None:
              "extraction_version": v.get("extraction_version")}, expanded=False)
 
 
-# ----------------------------------------------------------------------------- layout + router
+# ----------------------------------------------------------------------------- router
+STT = load_status()
 if "goto" in st.session_state:
     st.session_state["nav"] = st.session_state.pop("goto")
 elif "nav" not in st.session_state:
-    s = load_status()
-    st.session_state["nav"] = ("Output Workspace" if s and s["status"] == "completed" else
-                               "Human Approval Workspace" if s and s["status"] == "awaiting_approval" else "Dashboard")
+    st.session_state["nav"] = ("PDF" if STT and STT["status"] == "completed" else
+                               "Approve" if STT and STT["status"] == "awaiting_approval" else "Home")
 
-render_header()
-PIPE = st.empty()  # the live processing line (middle of the screen)
-page = st.radio("Stage", PAGES, key="nav", horizontal=True, label_visibility="collapsed",
-                format_func=PAGE_LABEL.get)
+st.markdown(header_html(), unsafe_allow_html=True)
+SLOT = st.empty()  # live progress line (updated while a job runs)
+SLOT.markdown(stepper_html(*stage_of(STT)), unsafe_allow_html=True)
+_sel = st.segmented_control("Menu", PAGES, key="nav", label_visibility="collapsed")
+page = _sel or st.session_state.get("last_page", "Home")
+st.session_state["last_page"] = page
 
-# work out where the paper is in the pipeline
-if page == "Dashboard":
-    PIPE.markdown(pipeline_html(-1), unsafe_allow_html=True)
-else:
-    _s = load_status() if current_job() else None
-    _done = bool(_s and _s["status"] == "completed")
-    PIPE.markdown(pipeline_html(PAGE_STAGE[page], 0.0, all_done=_done and page == "Output Workspace"),
-                  unsafe_allow_html=True)
+{"Home": page_dashboard, "New Scan": page_upload, "Extracted": page_extraction,
+ "Arrange": page_arrangement, "Approve": page_approval, "PDF": page_output}[page]()
 
-with st.sidebar:
-    st.markdown("**ANIK-TRON**")
+st.divider()
+st.markdown(dev_card_html(small=True), unsafe_allow_html=True)
+with st.expander("⚙️ Settings and diagnostics"):
     if current_job():
         st.caption(f"Job `{current_job()}`")
-    with st.expander("Diagnostics"):
-        st.caption(f"Model: `{backend.default_model()}`")
-        st.caption("Gemini key: " + ("set" if os.getenv("GOOGLE_API_KEY") else "MISSING")
-                   + " · Groq key: " + ("set" if os.getenv("GROQ_API_KEY") else "not set"))
-        if st.button("List Gemini models"):
+    st.caption(f"Model: `{backend.default_model()}`")
+    st.caption("Gemini key: " + ("set" if os.getenv("GOOGLE_API_KEY") else "MISSING")
+               + " · Groq (Qwen) key: " + ("set" if os.getenv("GROQ_API_KEY") else "not set")
+               + " · OpenRouter key: " + ("set" if os.getenv("OPENROUTER_API_KEY") else "not set"))
+    if st.button("List Gemini models"):
+        try:
+            from google import genai
+            _c = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+            st.session_state["model_list"] = sorted(
+                m.name.replace("models/", "") for m in _c.models.list()
+                if "generateContent" in (m.supported_actions or []))
+        except Exception as e:
+            st.error(f"{type(e).__name__}: {str(e)[:300]}")
+    if st.session_state.get("model_list"):
+        _pick = st.selectbox("Use model (this session)", st.session_state["model_list"])
+        if st.button("Use and test this model"):
+            os.environ["DEFAULT_VISION_MODEL"] = _pick
             try:
-                from google import genai
-                c = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
-                st.session_state["model_list"] = sorted(
-                    m.name.replace("models/", "") for m in c.models.list()
-                    if "generateContent" in (m.supported_actions or []))
+                st.success("OK: " + backend._call_gemini('Reply with {"ok": true}', [])[:80])
             except Exception as e:
                 st.error(f"{type(e).__name__}: {str(e)[:300]}")
-        if st.session_state.get("model_list"):
-            pick = st.selectbox("Use model (this session)", st.session_state["model_list"])
-            if st.button("Use and test this model"):
-                os.environ["DEFAULT_VISION_MODEL"] = pick
-                try:
-                    st.success("OK: " + backend._call_gemini('Reply with {"ok": true}', [])[:80])
-                except Exception as e:
-                    st.error(f"{type(e).__name__}: {str(e)[:300]}")
-            st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
-
-{"Dashboard": page_dashboard, "Upload Workspace": page_upload, "Extraction Workspace": page_extraction,
- "Arrangement Workspace": page_arrangement, "Human Approval Workspace": page_approval,
- "Output Workspace": page_output}[page]()
+        st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
  
