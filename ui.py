@@ -220,7 +220,7 @@ def show_pdf(path: str | None, key: str) -> None:
         return
     n = len(pages)
     p = st.number_input("Page", 1, max(n, 1), 1, key=f"{key}_pg") if n > 1 else 1
-    st.image(pages[p - 1], caption=f"Page {p} of {n}", use_container_width=True)
+    st.image(pages[p - 1], caption=f"Page {p} of {n}", width="stretch")
 
 
 def need_review_state(stt: dict | None) -> bool:
@@ -437,9 +437,11 @@ def question_editor(wq: list[dict], text_mode: bool) -> None:
                 st.rerun()
 
 
-def submit_edit(job: str, edits: dict) -> None:
+def submit_edit(job: str, edits: dict, then: str | None = None) -> None:
     res = run_with_progress("Rebuilding arrangement", backend.resume_job, job, "edit", edits)
     if res:
+        if then:
+            goto(then)  # move on to the next stage
         st.success("Saved. Arrangement rebuilt from your edits (no re-scan).")
         st.rerun()
 
@@ -474,7 +476,10 @@ def page_arrangement() -> None:
         st.warning(w)
     st.subheader("Questions: order, marks, type")
     question_editor(wq, text_mode=False)
-    if st.button("💾 Save and rebuild arrangement", type="primary"):
+    b1, b2 = st.columns(2)
+    if b1.button("Save and continue to approval ➜", type="primary"):
+        submit_edit(current_job(), {"questions": wq, "visuals": wv, "paper_config": c}, then="Approve")
+    if b2.button("💾 Save only"):
         submit_edit(current_job(), {"questions": wq, "visuals": wv, "paper_config": c})
 
 
