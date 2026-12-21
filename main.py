@@ -905,4 +905,3 @@ def job_status(job_id: str) -> dict:
         waiting = any(getattr(t, "interrupts", None) for t in snap.tasks)
         return {"status": "awaiting_approval" if waiting else "interrupted", "values": snap.values}
     return {"status": "completed" if snap.values.get("final_pdf_path") else "unknown", "values": snap.values}
- 
