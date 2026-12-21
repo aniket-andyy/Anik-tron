@@ -769,7 +769,10 @@ def pdf_generator_node(state: JobState) -> dict:
         return {}
     cfg = state["arranged_paper"]["config"]
     safe = lambda s: re.sub(r"[^A-Za-z0-9]+", "_", str(s or "")).strip("_") or "NA"
-    out = OUTPUT_DIR / state["job_id"] / f"ANIKTRON_Question_Paper_{safe(cfg.get('subject') or state['subject'])}_{safe(cfg.get('class'))}.pdf"
+    subj = safe(cfg.get("subject"))
+    if subj == "NA":  # e.g. subject written in Devanagari: fall back to the subject id
+        subj = safe(state["subject"])
+    out = OUTPUT_DIR / state["job_id"] / f"ANIKTRON_Question_Paper_{subj}_{safe(cfg.get('class'))}.pdf"
     info = paper.build_pdf(state["arranged_paper"], out)
     return {"final_pdf_path": str(out), "pdf_report": paper.check_pdf(out, state["arranged_paper"], info)}
 
