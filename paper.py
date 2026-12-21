@@ -1,909 +1,997 @@
-"""ANIKTRON paper layer: arrangement + ReportLab PDF + PDF QA.
-
-Pure functions (no LangGraph / Pydantic) so they can be tested without API keys.
-"""
+"""ANIK-TRON Streamlit interface: opening screen, Simple mode, Pro mode.  Run: streamlit run ui.py"""
 from __future__ import annotations
 
-import re
+import base64
+import html as _html
+import io
+import json
+import os
+from copy import deepcopy
 from pathlib import Path
-from typing import Any
-from xml.sax.saxutils import escape
 
-from PIL import Image
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.units import mm
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (BaseDocTemplate, Frame, HRFlowable, Image as RLImage, Indenter,
-                                NextPageTemplate, PageTemplate, Paragraph, SimpleDocTemplate, Spacer,
-                                Table, TableStyle)
+import streamlit as st
 
-ROOT = Path(__file__).resolve().parent
-FONT_DIR = ROOT / "fonts"
+# Make Streamlit secrets visible to the backend (top-level keys; nested sections are flattened too).
+try:
+    for _k, _v in st.secrets.items():
+        if isinstance(_v, (str, int, float)):
+            os.environ.setdefault(_k, str(_v))
+        elif hasattr(_v, "items"):
+            for _k2, _v2 in _v.items():
+                if isinstance(_v2, (str, int, float)):
+                    os.environ.setdefault(_k2, str(_v2))
+except Exception:
+    pass
 
-# --------------------------------------------------------------------------- #
-# Arrangement
-# --------------------------------------------------------------------------- #
-SECTION_ORDER = ["mcq", "fill_blank", "true_false", "very_short", "short", "long", "match", "other"]
-SECTION_TITLES = {
-    "mcq": "Multiple Choice Questions", "fill_blank": "Fill in the Blanks",
-    "true_false": "True or False", "match": "Match the Following",
-    "very_short": "Very Short Answer Questions", "short": "Short Answer Questions",
-    "long": "Long Answer Questions", "other": "Questions",
-}
-DEFAULT_CONFIG: dict[str, Any] = {
-    "school_name": "", "exam_name": "", "class": "", "subject": "",
-    "maximum_marks": None, "duration": "", "question_order": "by_type",
-    "section_titles": {}, "section_instructions": {}, "general_instructions": "",
-    "page_numbering": True,
-    # school design
-    "layout": "school", "section": "", "teacher": "", "contact": "", "address_lines": "",
-    "footer_quote": "", "footer_author": "", "show_logo": True, "section_attempt": {},
-}
-PROFILE_PATH = ROOT / "branding" / "school_profile.json"
-def _logo_path() -> Path | None:
-    for n in ("school_logo.png", "school_logo.jpg"):
-        if (ROOT / "branding" / n).exists():
-            return ROOT / "branding" / n
+import main as backend
+import paper
+
+BRAND_DIR = Path(__file__).resolve().parent / "branding"
+esc = _html.escape
+
+
+def find_brand(*stems: str) -> Path | None:
+    for stem in stems:
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            p = BRAND_DIR / (stem + ext)
+            if p.exists():
+                return p
     return None
 
 
-LOGO_PATH = _logo_path()
+LOGO = find_brand("school_logo", "logo")
+DEV_IMG = find_brand("developer", "profile", "aniket")
+PROFILE = paper.load_profile()
 
+try:
+    from PIL import Image as _PILImage
+    _icon = _PILImage.open(LOGO) if LOGO else "🟩"
+except Exception:
+    _icon = "🟩"
+st.set_page_config(page_title="ANIK-TRON · SN CBSE Birpur", page_icon=_icon, layout="centered",
+                   initial_sidebar_state="collapsed")
 
-def load_profile() -> dict:
-    """School details (address, teacher, quote...) from branding/school_profile.json, editable without code."""
-    import json
-    try:
-        return json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+GITHUB_URL = "https://github.com/aniket-andyy"
+LINKEDIN_URL = ("https://www.linkedin.com/in/aniket-sharma-42a700418?utm_source=share_via"
+                "&utm_content=profile&utm_medium=member_android")
+STAGES = ["Upload", "Extraction", "Arrangement", "Approval", "PDF"]
+NODE_STAGE = {"upload_node": 1, "preprocessing_node": 1, "extraction_node": 1, "visual_extraction_node": 1,
+              "merge_extraction_node": 1, "extraction_retry_node": 1, "validation_node": 2,
+              "arrangement_node": 2, "preview_node": 3, "human_review_node": 3, "pdf_generator_node": 5}
+STAGE_LABEL = {0: "Getting your files", 1: "Reading your question paper", 2: "Arranging the paper",
+               3: "Building the preview", 4: "Making your PDF", 5: "Making your PDF"}
+PAGES = ["Home", "New Scan", "Extracted", "Arrange", "Approve", "PDF"]
 
-
-def fmt_frac(m: Any) -> str:
-    """2 -> '2', 0.5 -> '½', 1.5 -> '1½'."""
-    m = float(m)
-    whole, frac = int(m), m - int(m)
-    if abs(frac - 0.5) < 1e-9:
-        return f"{whole}½" if whole else "½"
-    return fmt_marks(m)
-
-
-DEFAULT_INSTRUCTION = {
-    "mcq": "Choose the correct answer.", "fill_blank": "Fill in the blanks.",
-    "true_false": "Write True or False.", "match": "Match Column A with Column B.",
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap');
+:root{--g:#00a884;--gd:#008069;--ink:#111b21;--mut:#667781;--bg:#efeae2;--red:#d92d46}
+.stApp{background:var(--bg)}
+.block-container{max-width:720px;padding:3rem .9rem 3rem}
+header[data-testid="stHeader"]{background:transparent}
+html,body,[class*="css"]{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+h1,h2,h3{color:var(--ink)}
+/* ---------- header ---------- */
+.wa-header{background:linear-gradient(135deg,#008069,#00a884);color:#fff;border-radius:20px;padding:16px 16px;
+  display:flex;gap:14px;align-items:center;box-shadow:0 6px 18px rgba(0,128,105,.28)}
+.wa-logo{width:68px;height:68px;border-radius:50%;object-fit:cover;border:3px solid #fff;background:#fff;flex:none}
+.wa-title{font-size:1.4rem;font-weight:800;line-height:1.15;color:#fff}
+.wa-addr{font-size:.74rem;color:#e7fbe4;margin-top:4px;line-height:1.35}
+.wa-addr b{color:#fff}
+/* ---------- stepper ---------- */
+.stepper{position:relative;display:flex;margin:14px 0 10px;background:#fff;border-radius:18px;padding:14px 4px 10px;
+  box-shadow:0 1px 3px rgba(11,20,26,.16)}
+.track{position:absolute;top:28px;left:10%;right:10%;height:4px;background:#d1d7db;border-radius:4px}
+.fill{height:100%;background:var(--g);border-radius:4px;transition:width .6s ease}
+.stp{flex:1;text-align:center;position:relative;z-index:1}
+.dot{width:32px;height:32px;line-height:32px;border-radius:50%;margin:0 auto;font-weight:700;font-size:.85rem;background:#d1d7db;color:#fff}
+.stp.done .dot{background:var(--g)}
+.stp.now .dot{background:var(--g);box-shadow:0 0 0 5px rgba(0,168,132,.25);animation:pulse 1.4s infinite}
+.stp.fail .dot{background:var(--red);box-shadow:0 0 0 5px rgba(217,45,70,.2)}
+.lbl{font-size:.68rem;color:var(--mut);margin-top:5px}
+.stp.now .lbl,.stp.fail .lbl{color:var(--ink);font-weight:700}
+@keyframes pulse{50%{box-shadow:0 0 0 9px rgba(0,168,132,.08)}}
+/* ---------- round loader ---------- */
+.ldr-overlay{position:fixed;inset:0;z-index:99999;background:rgba(239,234,226,.95);display:flex;align-items:center;
+  justify-content:center;backdrop-filter:blur(3px)}
+.ldr-card{width:min(92vw,420px);text-align:center}
+.ldr{position:relative;width:176px;height:176px;margin:0 auto 20px}
+.ldr-track,.ldr-ring{position:absolute;inset:0;border-radius:50%}
+.ldr-track{border:13px solid #d9fdd3}
+.ldr-ring{border:13px solid transparent;border-top-color:#00a884;border-right-color:#25d366;animation:spin 1s linear infinite}
+.ldr-core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-weight:900;letter-spacing:.14em;color:#008069;font-size:1.3rem;line-height:1.2;animation:breathe 2s ease-in-out infinite}
+.ldr-label{font-size:1.15rem;font-weight:800;color:var(--ink)}
+.ldr-hint{font-size:.82rem;color:var(--mut);margin:4px 0 6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes breathe{50%{transform:scale(.94);opacity:.8}}
+/* ---------- first-open intro (iPhone "hello" style) ---------- */
+.intro{position:fixed;inset:0;z-index:100000;background:linear-gradient(160deg,#075e54,#00a884 60%,#25d366);
+  display:flex;align-items:center;justify-content:center;animation:introOut .7s ease 5.7s forwards}
+.intro .g{position:absolute;font-family:'Kalam','Segoe Script','Bradley Hand',cursive;font-size:clamp(2.8rem,15vw,4.6rem);
+  font-weight:700;color:#fff;opacity:0;white-space:nowrap;animation:greet .85s ease both}
+.g1{animation-delay:.3s!important}.g2{animation-delay:1.15s!important}.g3{animation-delay:2s!important}.g4{animation-delay:2.85s!important}
+@keyframes greet{0%{opacity:0;clip-path:inset(0 100% 0 0)}12%{opacity:1}60%{opacity:1;clip-path:inset(0 0 0 0)}
+  85%{opacity:1;clip-path:inset(0 0 0 0)}100%{opacity:0;clip-path:inset(0 0 0 0)}}
+.fin{position:absolute;text-align:center;opacity:0;animation:finIn .9s ease 3.8s forwards}
+.fin-logo{width:108px;height:108px;border-radius:50%;border:4px solid #fff;object-fit:cover;background:#fff;
+  box-shadow:0 12px 30px rgba(0,0,0,.3);animation:pop .8s cubic-bezier(.2,1.4,.4,1) 3.8s both}
+.fin-namaste{font-family:'Kalam','Segoe Script',cursive;font-size:clamp(2.6rem,13vw,3.8rem);font-weight:700;color:#fff;
+  margin-top:10px;animation:write 1s ease 4.1s both}
+.fin-sub{font-size:1.1rem;color:#e7fbe4;letter-spacing:.09em;margin-top:4px;animation:fadeUp .8s ease 4.9s both}
+.intro-skip{position:absolute;top:18px;right:20px;color:#fff!important;font-weight:700;font-size:.9rem;opacity:.85;
+  text-decoration:none!important;border:1px solid rgba(255,255,255,.6);border-radius:999px;padding:4px 14px}
+@keyframes finIn{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes write{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes introOut{to{opacity:0;visibility:hidden}}
+/* ---------- landing ---------- */
+.landing{text-align:center;padding:26px 8px 6px}
+.land-logo{width:116px;height:116px;border-radius:50%;border:4px solid #fff;box-shadow:0 8px 22px rgba(11,20,26,.2);object-fit:cover;background:#fff}
+.namaste{font-size:2.4rem;font-weight:900;color:var(--gd);margin-top:12px;line-height:1.1}
+.land-school{font-size:1.5rem;font-weight:800;letter-spacing:.07em;color:var(--ink);margin-top:4px}
+.land-sub{color:var(--mut);font-size:.88rem;margin-top:2px}
+.pick-title{font-weight:800;font-size:1.05rem;margin:18px 2px 4px;color:var(--ink)}
+.pick{background:#fff;border-radius:18px;padding:14px 16px;margin:8px 0 6px;box-shadow:0 1px 3px rgba(11,20,26,.16);border-left:6px solid var(--g)}
+.pick.pro{border-left-color:#075e54}
+.pick h4{margin:0;font-size:1.15rem;color:var(--ink)}
+.pick p{margin:4px 0 0;color:var(--mut);font-size:.9rem}
+/* ---------- cards ---------- */
+.hero{background:#fff;border-radius:6px 18px 18px 18px;padding:18px 20px;margin:8px 0;box-shadow:0 1px 3px rgba(11,20,26,.16)}
+.wordmark{font-size:2.2rem;font-weight:900;letter-spacing:.08em;line-height:1;
+  background:linear-gradient(90deg,#008069,#25d366);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tagline{color:var(--mut);margin-top:6px;font-size:.95rem}
+.page-title{font-size:1.35rem;font-weight:800;margin:6px 0 2px;color:var(--ink)}
+.dev{display:flex;gap:16px;align-items:center;background:#fff;border-radius:18px;padding:16px 18px;margin:10px 0;
+  box-shadow:0 1px 3px rgba(11,20,26,.16)}
+.dev-av{width:84px;height:84px;border-radius:50%;object-fit:cover;flex:none;padding:3px;background:linear-gradient(135deg,#25d366,#008069)}
+.dev-label{font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;color:var(--mut);font-weight:700}
+.dev-name{font-size:1.5rem;font-weight:900;color:var(--ink);line-height:1.1;margin:2px 0 8px}
+.pill{display:inline-block;padding:6px 15px;margin:0 6px 4px 0;border-radius:999px;background:#d9fdd3;color:#075e54!important;
+  font-weight:700;font-size:.82rem;text-decoration:none!important;border:1px solid #b7e8b0}
+.pill:hover{background:#25d366;color:#fff!important}
+.dev.sm .dev-av{width:52px;height:52px}.dev.sm .dev-name{font-size:1.1rem;margin-bottom:4px}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.thumbs img{width:78px;height:98px;object-fit:cover;border-radius:10px;border:2px solid #fff;box-shadow:0 1px 3px rgba(11,20,26,.25)}
+/* ---------- problems ---------- */
+.issues{background:#fff4f4;border:1px solid #f3b6bd;border-left:7px solid var(--red);border-radius:14px;padding:12px 14px;margin:10px 0}
+.issues-t{font-weight:800;color:#a3152c;font-size:1rem}
+.issues ul{margin:6px 0 0;padding-left:1.1rem}
+.issues li{font-size:.9rem;margin:3px 0}
+.issues li.error{color:#a3152c}.issues li.warn{color:#9a5b00}
+.ok-banner{background:#e7f8ee;border:1px solid #b7e8c6;border-left:7px solid var(--g);border-radius:14px;padding:11px 14px;margin:10px 0;color:#0a5a3a;font-weight:700}
+.sec-card{border-radius:12px;padding:9px 12px;margin:6px 0;background:#fff;border-left:7px solid var(--g);box-shadow:0 1px 2px rgba(11,20,26,.12)}
+.sec-card.bad{border-left-color:var(--red);background:#fff4f4}
+.sec-card b{color:var(--ink)}.sec-card .why{color:#a3152c;font-size:.85rem;margin-top:2px}
+/* ---------- widgets (phone friendly) ---------- */
+.stButton>button,.stDownloadButton>button{min-height:3rem;border-radius:14px;font-weight:700;font-size:1rem}
+.stButton>button[kind="primary"],.stDownloadButton>button[kind="primary"]{background:var(--g);border:0;color:#fff;box-shadow:0 4px 12px rgba(0,168,132,.3)}
+.stTextInput input,.stTextArea textarea,.stNumberInput input{border-radius:12px;font-size:1rem}
+[data-testid="stMetric"]{background:#fff;border-radius:14px;padding:10px 14px;box-shadow:0 1px 3px rgba(11,20,26,.16)}
+[data-testid="stExpander"]{background:#fff;border:0;border-radius:14px;box-shadow:0 1px 3px rgba(11,20,26,.16)}
+[data-testid="stFileUploaderDropzone"]{border:2px dashed var(--g);border-radius:18px;background:#fff;padding:2rem 1rem}
+[data-testid="stAlert"]{border-radius:12px}
+@media (max-width:640px){
+  .block-container{padding:2.6rem .6rem 3rem}
+  .wa-title{font-size:1.15rem}.wa-logo{width:56px;height:56px}.wa-addr{font-size:.68rem}
+  .namaste{font-size:2rem}.land-school{font-size:1.25rem}
+  .dev{padding:12px}.dev-av{width:68px;height:68px}.dev-name{font-size:1.25rem}
+  .lbl{font-size:.62rem}.dot{width:28px;height:28px;line-height:28px}.track{top:26px}
 }
-_NUM_WORDS = {1: "ONE", 2: "TWO", 3: "THREE", 4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT"}
+</style>""", unsafe_allow_html=True)
 
 
-def normalize_type(t: Any) -> str:
-    k = re.sub(r"[^a-z]+", " ", str(t or "").lower()).strip()
-    if "mcq" in k or "multiple" in k or "objective" in k:
-        return "mcq"
-    if "blank" in k:
-        return "fill_blank"
-    if "true" in k or "false" in k:
-        return "true_false"
-    if "match" in k:
-        return "match"
-    if "very short" in k:
-        return "very_short"
-    if "short" in k:
-        return "short"
-    if "long" in k or "essay" in k:
-        return "long"
-    return "other"
-
-
-def classify_question(q: dict) -> str:
-    t = normalize_type(q.get("question_type"))
-    if t != "other":
-        return t
-    if len(q.get("options") or []) >= 2:
-        return "mcq"
-    if re.search(r"_{3,}|\.{4,}|…{2,}", q.get("text") or ""):
-        return "fill_blank"
-    m = q.get("marks")
-    if m is not None:  # classification from marks the paper itself states; marks are never invented
-        return "very_short" if m <= 1 else "short" if m <= 3 else "long"
-    return "other"
-
-
-def _norm_text(s: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", (s or "").lower())).strip()
-
-
-def _marks_of(q: dict) -> float | None:
-    if q.get("marks") is not None:
-        return float(q["marks"])
-    subs = [s.get("marks") for s in q.get("sub_questions") or [] if s.get("marks") is not None]
-    return float(sum(subs)) if subs else None
-
-
-def fmt_marks(m: Any) -> str:
-    if m is None:
-        return ""
-    m = float(m)
-    return str(int(m)) if m == int(m) else str(m)
-
-
-def arrange_paper(questions: list[dict], visuals: list[dict], config: dict, metadata: dict | None = None) -> dict:
-    """Group questions into sections and number them. Never edits wording or invents marks."""
-    metadata = metadata or {}
-    cfg = {**DEFAULT_CONFIG, **load_profile(), **{k: v for k, v in config.items() if v not in (None, "")}}
-    for k_cfg, k_meta in [("school_name", "school_name"), ("exam_name", "exam_name"), ("class", "class"),
-                          ("subject", "subject"), ("duration", "duration")]:
-        if not cfg.get(k_cfg) and metadata.get(k_meta):
-            cfg[k_cfg] = str(metadata[k_meta])
-    if cfg.get("maximum_marks") in (None, "") and metadata.get("maximum_marks") not in (None, ""):
-        try:
-            cfg["maximum_marks"] = float(re.search(r"\d+(\.\d+)?", str(metadata["maximum_marks"])).group())
-        except Exception:
-            pass
-
-    vmap = {v["visual_id"]: v for v in visuals}
-
-    def vis_list(q: dict) -> list[dict]:
-        out = []
-        for vid in q.get("visual_references") or []:
-            v = vmap.get(vid)
-            if v:
-                out.append({"visual_id": vid, "path": v.get("edited_crop") or v.get("source_crop"),
-                            "width_pct": float(v.get("width_pct") or 60)})
-        return out
-
-    def pack(q: dict, n: int) -> dict:
-        return {
-            "display_number": n, "question_id": q["question_id"], "original_number": q.get("original_number"),
-            "text": q.get("text") or "", "marks": q.get("marks"), "options": list(q.get("options") or []),
-            "visuals": vis_list(q), "needs_review": bool(q.get("needs_review")),
-            "confidence": q.get("confidence", 0.0), "uncertainty_notes": q.get("uncertainty_notes", ""),
-            "sub_questions": [{"label": s.get("original_number") or "", "text": s.get("text") or "",
-                               "marks": s.get("marks"), "options": list(s.get("options") or []),
-                               "visuals": vis_list(s)} for s in q.get("sub_questions") or []],
-        }
-
-    warnings: list[str] = []
-    buckets: dict[str, list[dict]] = {}
-    if cfg["question_order"] == "original":
-        buckets["other"] = list(questions)
-        titles = {"other": cfg["section_titles"].get("other") or "Questions"}
-        order = ["other"]
+# ----------------------------------------------------------------------------- html helpers
+@st.cache_data(show_spinner=False)
+def _img_b64(path: str, mtime: float, px: int) -> str:
+    """Shrink a branding image once (any size you upload) and cache it as a small data URI."""
+    from PIL import Image
+    im = Image.open(path)
+    im.thumbnail((px, px))
+    buf = io.BytesIO()
+    if im.mode in ("RGBA", "LA", "P"):
+        im.convert("RGBA").save(buf, "PNG", optimize=True)
+        mime = "image/png"
     else:
-        for q in questions:
-            buckets.setdefault(classify_question(q), []).append(q)
-        titles = {t: cfg["section_titles"].get(t) or SECTION_TITLES[t] for t in SECTION_ORDER}
-        order = [t for t in SECTION_ORDER if t in buckets]
-
-    sections, n = [], 0
-    for idx, t in enumerate(order):
-        packed = []
-        for q in buckets[t]:
-            n += 1
-            packed.append(pack(q, n))
-        qs_ = buckets[t]
-        marks = [_marks_of(q) for q in qs_]
-        try:
-            attempt = int(cfg["section_attempt"].get(t) or 0) or None
-        except (TypeError, ValueError):
-            attempt = None
-        count = min(attempt, len(qs_)) if attempt else len(qs_)
-        known = [m for m in marks if m is not None]
-        formula, total = "", float(sum(known))
-        if len(known) == len(marks) and marks and len(set(marks)) == 1:
-            formula, total = f"{count} × {fmt_frac(marks[0])} = {fmt_frac(count * marks[0])}", count * marks[0]
-        elif len(known) == len(marks) and marks and not attempt:
-            formula = f"Total: {fmt_frac(total)}"
-        instr = cfg["section_instructions"].get(t) or DEFAULT_INSTRUCTION.get(t, "")
-        if not instr:
-            instr = (f"Answer any {_NUM_WORDS.get(count, str(count))} of the following."
-                     if attempt else "Answer the following questions.")
-        sections.append({"title": f"Section {chr(65 + idx)}: {titles[t]}", "letter": chr(65 + idx),
-                         "name": titles[t], "type": t, "instruction": instr, "attempt": attempt,
-                         "formula": formula, "instructions": cfg["section_instructions"].get(t, ""),
-                         "equal_marks": len(set(known)) <= 1, "marks_total": total, "questions": packed})
-
-    # ---- problems to check (shown in the UI, highlighted red in the preview PDF)
-    issues: list[dict] = []
-
-    def add(level: str, scope: str, msg: str, sec: str | None = None, qid: str | None = None, pos: str = "") -> None:
-        issues.append({"level": level, "scope": scope, "message": msg, "section": sec, "qid": qid, "pos": pos})
-
-    seen: dict[str, str] = {}
-    dups: dict[str, str] = {}
-    for q in questions:
-        key = _norm_text(q.get("text"))
-        if key and len(key) > 8:
-            if key in seen:
-                dups[q["question_id"]] = seen[key]
-            else:
-                seen[key] = q["question_id"]
-    grand = sum(s["marks_total"] for s in sections)
-    mm_ = cfg.get("maximum_marks")
-    if mm_ not in (None, ""):
-        try:
-            diff = float(mm_) - grand
-            if abs(diff) > 1e-6:
-                add("error", "paper", f"Total marks is {fmt_frac(mm_)} but the questions add up to {fmt_frac(grand)} "
-                                      f"({'short by' if diff > 0 else 'over by'} {fmt_frac(abs(diff))}).", pos="Paper")
-        except (TypeError, ValueError):
-            add("error", "paper", "Maximum marks is not a number.", pos="Paper")
-    pos_of: dict[str, str] = {}
-    for sec, t in zip(sections, order):
-        raws = buckets[t]
-        for i, (pq, rq) in enumerate(zip(sec["questions"], raws)):
-            letter = (chr(97 + i) if i < 26 else str(i + 1)) + ")"
-            pos = f"Section {sec['letter']} · {letter}"
-            pos_of[pq["question_id"]] = pos
-            pq["letter"], pq["pos"], pq["issues"] = letter, pos, []
-
-            def qadd(level: str, msg: str, _pq=pq, _sec=sec, _pos=pos) -> None:
-                _pq["issues"].append({"level": level, "message": msg})
-                add(level, "question", msg, _sec["letter"], _pq["question_id"], _pos)
-            if not (rq.get("text") or "").strip():
-                qadd("error", "question text is empty")
-            if _marks_of(rq) is None:
-                qadd("error", "marks not found")
-            if t == "mcq" and len(rq.get("options") or []) < 2:
-                qadd("error", f"needs at least 2 options (found {len(rq.get('options') or [])})")
-            if rq.get("needs_review") or (rq.get("confidence") or 1) < 0.7:
-                note = (rq.get("uncertainty_notes") or "").strip()
-                qadd("warn", "handwriting may be misread" + (f": {note[:60]}" if note else ""))
-        if sec["attempt"] and sec["attempt"] > len(sec["questions"]):
-            add("warn", "section", f"'attempt any {sec['attempt']}' but only {len(sec['questions'])} question(s)", sec["letter"], pos=f"Section {sec['letter']}")
-        known = {m for m in (_marks_of(q) for q in raws) if m is not None}
-        if len(known) > 1 and not sec["attempt"]:
-            add("warn", "section", "questions here have different marks (marks are shown per question)", sec["letter"], pos=f"Section {sec['letter']}")
-        if t == "match" and sec["questions"] and _match_rows(sec["questions"]) is None:
-            add("warn", "section", "could not build the Column A / Column B table: printed as plain lines", sec["letter"], pos=f"Section {sec['letter']}")
-    for qid, first in dups.items():
-        if qid in pos_of:
-            msg = f"looks like a duplicate of {pos_of.get(first, first)}"
-            for sec in sections:
-                for pq in sec["questions"]:
-                    if pq["question_id"] == qid:
-                        pq["issues"].append({"level": "warn", "message": msg})
-                        add("warn", "question", msg, sec["letter"], qid, pos_of[qid])
-    order_key = {"error": 0, "warn": 1}
-    issues.sort(key=lambda i: (order_key.get(i["level"], 2), i["scope"] != "paper"))
-    warnings = [f"{i['pos'] or 'Paper'}: {i['message']}" for i in issues]
-    return {"config": cfg, "sections": sections, "warnings": warnings, "issues": issues,
-            "duplicates": [[v, k] for k, v in dups.items()], "total_marks": grand, "question_count": n}
+        im.convert("RGB").save(buf, "JPEG", quality=88)
+        mime = "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-# --------------------------------------------------------------------------- #
-# Fonts
-# --------------------------------------------------------------------------- #
-_FONT_CANDIDATES = {
-    "regular": [FONT_DIR / "body-regular.ttf", "C:/Windows/Fonts/times.ttf",
-                "/Library/Fonts/Times New Roman.ttf", "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
-                "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"],
-    "bold": [FONT_DIR / "body-bold.ttf", "C:/Windows/Fonts/timesbd.ttf",
-             "/Library/Fonts/Times New Roman Bold.ttf", "/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf",
-             "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman_Bold.ttf",
-             "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
-             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"],
-    "deva": [FONT_DIR / "devanagari.ttf", "C:/Windows/Fonts/Nirmala.ttf",
-             "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
-             "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Regular.ttf",
-             "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf"],
-}
-_fonts_cache: dict | None = None
+def img_uri(path: Path | None, px: int = 320) -> str:
+    if not path or not path.exists():
+        return ""
+    try:
+        return _img_b64(str(path), path.stat().st_mtime, px)
+    except Exception:
+        mime = {".png": "image/png", ".webp": "image/webp"}.get(path.suffix.lower(), "image/jpeg")
+        return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()
 
 
-def _deva_candidates() -> list:
-    """Fixed paths first, then any Devanagari-capable .ttf installed on the system (Noto, Lohit, Mukta...)."""
-    cands: list = list(_FONT_CANDIDATES["deva"])
-    found: list[Path] = []
-    for root in ("/usr/share/fonts", "/usr/local/share/fonts", str(Path.home() / ".fonts")):
-        r = Path(root)
-        if r.exists():
-            found += [f for f in r.rglob("*.ttf") if re.search(r"devanagari|deva|mukta|hind|mangal|nirmala", f.name, re.I)]
-    found.sort(key=lambda f: ("[" in f.name or "VF" in f.name, "Regular" not in f.name, "UI" in f.name, len(f.name)))
-    return cands + found
+def header_html() -> str:
+    logo = img_uri(LOGO)
+    img = f'<img class="wa-logo" src="{logo}"/>' if logo else ""
+    lines = "<br>".join(esc(x.strip()) for x in str(PROFILE.get("address_lines", "")).split("\n") if x.strip())
+    name = esc(PROFILE.get("school_name", "S.N. CBSE School Birpur"))
+    return f'<div class="wa-header">{img}<div><div class="wa-title">{name}</div><div class="wa-addr">{lines}</div></div></div>'
 
 
-def register_fonts() -> dict:
-    global _fonts_cache
-    if _fonts_cache:
-        return _fonts_cache
+def dev_card_html(small: bool = False) -> str:
+    av = img_uri(DEV_IMG)
+    img = f'<img class="dev-av" src="{av}"/>' if av else ""
+    return (f'<div class="dev{" sm" if small else ""}">{img}<div><div class="dev-label">Developer</div>'
+            f'<div class="dev-name">ANIKET SHARMA</div>'
+            f'<a class="pill" href="{esc(GITHUB_URL)}" target="_blank">GitHub</a>'
+            f'<a class="pill" href="{esc(LINKEDIN_URL)}" target="_blank">LinkedIn</a></div></div>')
 
-    def first(key: str, name: str) -> str | None:
-        for c in (_deva_candidates() if key == "deva" else _FONT_CANDIDATES[key]):
-            if Path(c).exists():
-                try:
-                    pdfmetrics.registerFont(TTFont(name, str(c)))
-                    return name
-                except Exception:
-                    continue
+
+def stepper_html(active: int, failed: bool = False) -> str:
+    n = len(STAGES)
+    pct = min(active, n - 1) / (n - 1) * 100
+    items = []
+    for i, name in enumerate(STAGES):
+        if i < active:
+            cls, mark = "done", "✓"
+        elif i == active:
+            cls, mark = ("fail", "!") if failed else ("now", str(i + 1))
+        else:
+            cls, mark = "todo", str(i + 1)
+        items.append(f'<div class="stp {cls}"><div class="dot">{mark}</div><div class="lbl">{name}</div></div>')
+    return f'<div class="stepper"><div class="track"><div class="fill" style="width:{pct}%"></div></div>{"".join(items)}</div>'
+
+
+def loader_html(stage: int) -> str:
+    """Full-screen round loader: spinning ring around ANIK-TRON, with the progress line below."""
+    return ('<div class="ldr-overlay"><div class="ldr-card"><div class="ldr"><div class="ldr-track"></div>'
+            '<div class="ldr-ring"></div><div class="ldr-core"><span>ANIK</span><span>TRON</span></div></div>'
+            f'<div class="ldr-label">{esc(STAGE_LABEL.get(stage, "Working"))}…</div>'
+            '<div class="ldr-hint">Please keep this screen open</div>'
+            f'{stepper_html(stage)}</div></div>')
+
+
+def stage_of(stt: dict | None) -> tuple[int, bool]:
+    if not stt or not stt.get("values"):
+        return 0, False
+    v = stt["values"]
+    if stt["status"] == "completed":
+        return 5, False
+    if stt["status"] == "awaiting_approval":
+        return (3, False) if v.get("arranged_paper") else (1, True)
+    return 1, False
+
+
+# ----------------------------------------------------------------------------- state helpers
+def current_job() -> str | None:
+    return st.query_params.get("job")
+
+
+def set_job(job_id: str) -> None:
+    st.query_params["job"] = job_id  # survives a browser refresh
+
+
+def clear_job() -> None:
+    if "job" in st.query_params:
+        del st.query_params["job"]
+
+
+def goto(page: str) -> None:
+    st.session_state["goto"] = page
+    st.rerun()
+
+
+def set_mode(mode: str | None) -> None:
+    st.session_state["mode"] = mode
+    if mode:
+        st.query_params["mode"] = mode
+    elif "mode" in st.query_params:
+        del st.query_params["mode"]
+    st.rerun()
+
+
+def load_status() -> dict | None:
+    j = current_job()
+    if not j:
+        return None
+    try:
+        return backend.job_status(j)
+    except Exception as e:
+        st.error(f"Could not load job: {e}")
         return None
 
-    body, bold, deva = first("regular", "ANK-Body"), first("bold", "ANK-Bold"), first("deva", "ANK-Deva")
-    if body and bold:
-        pdfmetrics.registerFontFamily("ANK-Body", normal="ANK-Body", bold="ANK-Bold",
-                                      italic="ANK-Body", boldItalic="ANK-Bold")
-    _fonts_cache = {"body": body or "Times-Roman", "bold": bold or "Times-Bold", "deva": deva,
-                    "embedded": bool(body)}
-    return _fonts_cache
+
+# teacher details: typed once (landing or any teacher box), remembered on the server
+DETAIL_FIELDS = {"teacher": "Teacher name", "contact": "Teacher contact (email / phone)",
+                 "footer_quote": "Footer quote", "footer_author": "Footer signature"}
+DETAILS_FILE = backend.EXTRACTED_DIR / "teacher_details.json"
 
 
-_DEVA = re.compile(r"[\u0900-\u097F\u200c\u200d]+")
-
-
-def markup(text: str, fonts: dict) -> str:
-    t = escape(text or "").replace("\t", "    ")
-    t = "\n".join(re.sub(r"^( +)", lambda m: "&nbsp;" * len(m.group(1)), ln) for ln in t.split("\n"))
-    t = t.replace("\n", "<br/>")
-    if fonts.get("deva"):
-        t = _DEVA.sub(lambda m: f'<font name="{fonts["deva"]}">{m.group()}</font>', t)
-    return t
-
-
-# --------------------------------------------------------------------------- #
-# PDF
-# --------------------------------------------------------------------------- #
-def _image_flowables(path: str | None, width_pct: float, avail_w: float, max_h: float, missing: list) -> list:
+def init_details() -> None:
+    if "details_loaded" in st.session_state:
+        return
+    saved: dict = {}
     try:
-        iw, ih = ImageReader(str(path)).getSize()
+        saved = json.loads(DETAILS_FILE.read_text(encoding="utf-8"))
     except Exception:
-        missing.append(str(path))
-        return []
-    w = (avail_w - 12 * mm) * max(10, min(100, width_pct)) / 100
-    h = w * ih / iw
-    if h > max_h:
-        w, h = w * max_h / h, max_h
-    return [Indenter(left=10 * mm), RLImage(str(path), width=w, height=h, hAlign="LEFT"),
-            Indenter(left=-10 * mm), Spacer(1, 3 * mm)]
+        pass
+    for k in DETAIL_FIELDS:
+        st.session_state["d_" + k] = saved.get(k, "")
+    st.session_state["details_loaded"] = True
 
 
-def build_pdf(paper: dict, out_path: str | Path, highlight: bool = False) -> dict:
-    """Render the arranged paper to an A4 PDF in the selected layout ('school' design or plain 'flat')."""
-    if paper["config"].get("layout", "school") == "flat":
-        return _build_pdf_flat(paper, out_path)
-    return _build_pdf_school(paper, out_path, highlight)
+def _sync(prefix: str, k: str) -> None:
+    st.session_state["d_" + k] = st.session_state[f"{prefix}_{k}"]
 
 
-def _build_pdf_flat(paper: dict, out_path: str | Path) -> dict:
-    fonts = register_fonts()
-    cfg = paper["config"]
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    LM = RM = 20 * mm
-    TM, BM = 18 * mm, 20 * mm
-    avail_w = A4[0] - LM - RM
-    max_img_h = (A4[1] - TM - BM) * 0.42
-    B, R = fonts["bold"], fonts["body"]
-    st = {
-        "school": ParagraphStyle("school", fontName=B, fontSize=17, leading=21, alignment=1),
-        "exam": ParagraphStyle("exam", fontName=B, fontSize=13, leading=17, alignment=1),
-        "meta": ParagraphStyle("meta", fontName=R, fontSize=11, leading=14),
-        "metar": ParagraphStyle("metar", fontName=R, fontSize=11, leading=14, alignment=2),
-        "gen": ParagraphStyle("gen", fontName=R, fontSize=10, leading=13, spaceBefore=4, spaceAfter=4),
-        "sec": ParagraphStyle("sec", fontName=B, fontSize=12.5, leading=16, spaceBefore=10, spaceAfter=3,
-                              keepWithNext=1),
-        "secins": ParagraphStyle("secins", fontName=R, fontSize=10.5, leading=13, spaceAfter=4, keepWithNext=1),
-        "q": ParagraphStyle("q", fontName=R, fontSize=11.5, leading=15, leftIndent=10 * mm, bulletIndent=0,
-                            bulletFontName=B, bulletFontSize=11.5, spaceBefore=4),
-        "opt": ParagraphStyle("opt", fontName=R, fontSize=11, leading=14, leftIndent=16 * mm),
-        "sub": ParagraphStyle("sub", fontName=R, fontSize=11, leading=14, leftIndent=20 * mm,
-                              bulletIndent=11 * mm, bulletFontName=R, bulletFontSize=11, spaceBefore=2),
-        "subopt": ParagraphStyle("subopt", fontName=R, fontSize=11, leading=14, leftIndent=26 * mm),
-    }
-    shape = 1 if fonts["embedded"] else 0  # complex-script shaping (uses uharfbuzz when installed)
-    for _st in st.values():
-        _st.shaping = shape
-    missing: list[str] = []
-    story: list = []
-    if cfg.get("school_name"):
-        story.append(Paragraph(markup(cfg["school_name"], fonts), st["school"]))
-    if cfg.get("exam_name"):
-        story.append(Paragraph(markup(cfg["exam_name"], fonts), st["exam"]))
-    story.append(Spacer(1, 3 * mm))
-    left = " &nbsp;|&nbsp; ".join(markup(f"{lbl}: {cfg[k]}", fonts) for lbl, k in
-                                  [("Class", "class"), ("Subject", "subject")] if cfg.get(k))
-    right = " &nbsp;|&nbsp; ".join(x for x in [
-        markup(f"Maximum Marks: {fmt_marks(cfg['maximum_marks'])}", fonts) if cfg.get("maximum_marks") not in (None, "") else "",
-        markup(f"Time: {cfg['duration']}", fonts) if cfg.get("duration") else ""] if x)
-    if left or right:
-        t = Table([[Paragraph(left, st["meta"]), Paragraph(right, st["metar"])]],
-                  colWidths=[avail_w * 0.5, avail_w * 0.5])
-        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                               ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
-        story.append(t)
-    story.append(HRFlowable(width="100%", thickness=1, color=colors.black, spaceBefore=3, spaceAfter=3))
-    if cfg.get("general_instructions"):
-        story.append(Paragraph("<b>General Instructions:</b><br/>" + markup(cfg["general_instructions"], fonts), st["gen"]))
-        story.append(HRFlowable(width="100%", thickness=0.5, color=colors.grey, spaceAfter=2))
-
-    def marks_tag(m: Any) -> str:
-        return f"&nbsp;&nbsp;<b>[{fmt_marks(m)}]</b>" if m is not None else ""
-
-    for sec in paper["sections"]:
-        story.append(Paragraph(markup(sec["title"], fonts).replace("&amp;", "&amp;"), st["sec"]))
-        if sec.get("instructions"):
-            story.append(Paragraph("<i>" + markup(sec["instructions"], fonts) + "</i>", st["secins"]))
-        for q in sec["questions"]:
-            story.append(Paragraph(markup(q["text"], fonts) + marks_tag(q["marks"]), st["q"],
-                                   bulletText=f"{q['display_number']}."))
-            for v in q["visuals"]:
-                story += _image_flowables(v["path"], v["width_pct"], avail_w, max_img_h, missing)
-            for o in q["options"]:
-                story.append(Paragraph(markup(o, fonts), st["opt"]))
-            for s in q["sub_questions"]:
-                story.append(Paragraph(markup(s["text"], fonts) + marks_tag(s["marks"]), st["sub"],
-                                       bulletText=s["label"] or "•"))
-                for v in s["visuals"]:
-                    story += _image_flowables(v["path"], v["width_pct"], avail_w, max_img_h, missing)
-                for o in s["options"]:
-                    story.append(Paragraph(markup(o, fonts), st["subopt"]))
-            story.append(Spacer(1, 2 * mm))
-
-    def footer(canvas, doc):
-        if cfg.get("page_numbering", True):
-            canvas.saveState()
-            canvas.setFont(R, 9)
-            canvas.drawCentredString(A4[0] / 2, 10 * mm, f"Page {doc.page}")
-            canvas.restoreState()
-
-    doc = SimpleDocTemplate(str(out_path), pagesize=A4, leftMargin=LM, rightMargin=RM, topMargin=TM,
-                            bottomMargin=BM, title=cfg.get("exam_name") or "Question Paper", author="ANIKTRON")
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
-
-    notes = []
-    if not fonts["embedded"]:
-        notes.append("No TrueType body font found: using built-in Times (limited Unicode, not embedded). "
-                     "Put a font at fonts/body-regular.ttf and fonts/body-bold.ttf.")
-    alltext = " ".join(q["text"] for s in paper["sections"] for q in s["questions"])
-    if _DEVA.search(alltext):
-        if not fonts["deva"]:
-            notes.append("Devanagari text found but no Devanagari font: put one at fonts/devanagari.ttf.")
-        else:
-            try:
-                import uharfbuzz  # noqa: F401
-                notes.append("Devanagari text present: shaped with HarfBuzz. Still check the PDF visually.")
-            except ImportError:
-                notes.append("Devanagari text present but uharfbuzz is not installed: matras/conjuncts may be "
-                             "mispositioned. Add uharfbuzz to requirements.txt.")
-    if missing:
-        notes.append(f"{len(missing)} diagram image(s) could not be loaded.")
-    return {"path": str(out_path), "notes": notes, "missing_visuals": missing}
+def detail_input(prefix: str, k: str, multiline: bool = False, placeholder: str = "") -> None:
+    wk = f"{prefix}_{k}"
+    st.session_state[wk] = st.session_state.get("d_" + k, "")  # the shared value is the source of truth
+    fn = st.text_area if multiline else st.text_input
+    kw = {"height": 90} if multiline else {}
+    fn(DETAIL_FIELDS[k], key=wk, on_change=_sync, args=(prefix, k), placeholder=placeholder, **kw)
 
 
-
-NAVY = colors.HexColor("#1c2f5c")
-BAND = colors.HexColor("#e6eaf4")
-BOXBG = colors.HexColor("#f4f6fb")
-BOXLINE = colors.HexColor("#c9d0e2")
-GREY = colors.HexColor("#555b6e")
-_ROMAN_B = re.compile(r"^(.*?\S)\s+(\((?:i|ii|iii|iv|v|vi|vii|viii|ix|x)\)\s.*)$", re.I)
-_BLANK = re.compile(r"_{2,}|\.{4,}|…+|-{4,}")
-
-
-def _split_match(text: str) -> tuple[str, str] | None:
-    t = (text or "").strip()
-    m = _ROMAN_B.match(t)
-    if m:
-        return m.group(1), m.group(2)
-    parts = re.split(r"\t+|\s{3,}|\s*\|\s*|\s+[–—]\s+", t, maxsplit=1)
-    return (parts[0].strip(), parts[1].strip()) if len(parts) == 2 and parts[0] and parts[1] else None
+def teacher_box(prefix: str, expanded: bool = True) -> None:
+    with st.expander("👩‍🏫 Teacher details", expanded=expanded):
+        detail_input(prefix, "teacher", placeholder="e.g. Aniket Sir")
+        detail_input(prefix, "contact")
+        detail_input(prefix, "footer_quote", multiline=True)
+        detail_input(prefix, "footer_author", placeholder="e.g. — Aniket Sir")
+        st.caption("School name, address, phone, email and website are fixed in branding/school_profile.json.")
 
 
-def _match_rows(questions: list[dict]) -> list[tuple[str, str]] | None:
-    rows: list[tuple[str, str]] = []
-    for q in questions:
-        srcs = [s["text"] for s in q["sub_questions"]] or [ln for ln in q["text"].split("\n")[1:]] or []
-        if not srcs and len(questions) > 1:
-            srcs = [q["text"]]
-        for s in srcs:
-            r = _split_match(s)
-            if not r:
-                return None
-            rows.append(r)
-    return rows if len(rows) >= 2 else None
-
-
-def _build_pdf_school(paper: dict, out_path: str | Path, highlight: bool = False) -> dict:
-    """School design: logo header, navy title bar, info box, lettered section bars, footer quote, page border."""
-    fonts = register_fonts()
-    cfg = paper["config"]
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    W, H = A4
-    LM = RM = 16 * mm
-    TM, BM = 15 * mm, 25 * mm
-    avail = W - LM - RM
-    max_img_h = (H - TM - BM) * 0.35
-    B, R = fonts["bold"], fonts["body"]
-    shape = 1 if fonts["embedded"] else 0
-
-    def S(name: str, **kw: Any) -> ParagraphStyle:
-        base = dict(fontName=R, fontSize=10, leading=12.5, shaping=shape, bulletFontName=R, bulletFontSize=10)
-        base.update(kw)
-        return ParagraphStyle(name, **base)
-
-    st = {
-        "school": S("school", fontName=B, fontSize=24, leading=28, alignment=1, textColor=NAVY),
-        "addr": S("addr", fontSize=9, leading=11, alignment=1, textColor=GREY),
-        "title": S("title", fontName=B, fontSize=13, leading=16, alignment=1, textColor=colors.white),
-        "info": S("info", fontSize=9.5, leading=12),
-        "ins": S("ins", fontSize=8.8, leading=11, textColor=GREY, spaceBefore=5, spaceAfter=2),
-        "bar": S("bar", fontName=B, fontSize=11.5, leading=14, textColor=NAVY),
-        "barr": S("barr", fontName=B, fontSize=11.5, leading=14, textColor=NAVY, alignment=2),
-        "badge": S("badge", fontName=B, fontSize=9.5, leading=11, textColor=colors.white, alignment=1),
-        "q": S("q", fontSize=10.2, leading=13, leftIndent=9 * mm, bulletIndent=0, bulletFontName=B, bulletFontSize=10.2, spaceBefore=3),
-        "item": S("item", leftIndent=14.5 * mm, bulletIndent=8 * mm, spaceBefore=2.5),
-        "cell": S("cell", leftIndent=6.5 * mm, bulletIndent=0),
-        "tf": S("tf", alignment=2),
-        "sub": S("sub", leftIndent=21 * mm, bulletIndent=14.5 * mm, spaceBefore=1.5),
-        "opt": S("opt", fontSize=9.8, leading=12),
-        "th": S("th", fontName=B, fontSize=9.5, leading=12),
-        "td": S("td", fontSize=9.5, leading=12),
-    }
-    missing: list[str] = []
-    story: list = []
-    mk = lambda t: markup(t, fonts)
-    RED, AMBER, REDBG = "#c0172b", "#b45f06", colors.HexColor("#fde8ea")
-    issues_all = paper.get("issues", []) if highlight else []
-
-    def hl(body: str, q: dict) -> str:
-        """Preview only: colour a problem question red/amber and say what is wrong."""
-        qi = q.get("issues") or []
-        if not (highlight and qi):
-            return body
-        col = RED if any(i["level"] == "error" for i in qi) else AMBER
-        why = "; ".join(i["message"] for i in qi)
-        return f'<font color="{col}">{body}</font> <font color="{col}" size="8">[CHECK: {escape(why)}]</font>'
-
-    # ---- header: logo + school name + address
-    head_cell = []
-    if cfg.get("school_name"):
-        head_cell.append(Paragraph(mk(cfg["school_name"]), st["school"]))
-    for ln in str(cfg.get("address_lines") or "").split("\n"):
-        if ln.strip():
-            head_cell.append(Paragraph(mk(ln.strip()), st["addr"]))
-    logo = None
-    if cfg.get("show_logo", True) and LOGO_PATH:
-        logo = RLImage(str(LOGO_PATH), width=24 * mm, height=24 * mm)
-    if head_cell:
-        ht = Table([[logo or "", head_cell, ""]], colWidths=[28 * mm, avail - 56 * mm, 28 * mm])
-        ht.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                                ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
-                                ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
-        story += [ht, Spacer(1, 3 * mm)]
-
-    # ---- navy title bar
-    title = " • ".join(x for x in [str(cfg.get("exam_name") or "").upper(), str(cfg.get("subject") or "").upper()] if x)
-    if title:
-        tb = Table([[Paragraph(mk(title), st["title"])]], colWidths=[avail])
-        tb.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), NAVY), ("ROUNDEDCORNERS", [8, 8, 8, 8]),
-                                ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
-        story += [tb, Spacer(1, 3 * mm)]
-
-    # ---- info box
-    mm_ = cfg.get("maximum_marks")
-    fields = [("Class", cfg.get("class")), ("Section", cfg.get("section")),
-              ("Max. Marks", fmt_marks(mm_) if mm_ not in (None, "") else ""),
-              ("Teacher", cfg.get("teacher")), ("Contact", cfg.get("contact")), ("Time", cfg.get("duration"))]
-    cells = [Paragraph(f"<b>{escape(l)}:</b> {mk(str(v))}", st["info"]) for l, v in fields if v]
-    if cells:
-        rows = [cells[i:i + 3] + [""] * (3 - len(cells[i:i + 3])) for i in range(0, len(cells), 3)]
-        it = Table(rows, colWidths=[avail * 0.30, avail * 0.40, avail * 0.30])
-        it.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), BOXBG), ("BOX", (0, 0), (-1, -1), 0.7, BOXLINE),
-                                ("ROUNDEDCORNERS", [6, 6, 6, 6]), ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                                ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
-        story.append(it)
-    if cfg.get("general_instructions"):
-        story.append(Paragraph("<b>Instructions:</b> " + mk(cfg["general_instructions"]), st["ins"]))
-    paper_issues = [i for i in issues_all if i["scope"] == "paper"]
-    if paper_issues:
-        wb = Table([[[Paragraph(f'<font color="{RED}"><b>[CHECK]</b> {escape(i["message"])}</font>', st["info"])
-                      for i in paper_issues]]], colWidths=[avail])
-        wb.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), REDBG), ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor(RED)),
-                                ("ROUNDEDCORNERS", [4, 4, 4, 4]), ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-        story += [Spacer(1, 2 * mm), wb]
-    story.append(Spacer(1, 2 * mm))
-
-    def option_block(opts: list[str], left: float) -> list:
-        n, longest = len(opts), max(len(o) for o in opts)
-        cols = 4 if (n <= 4 and longest <= 24) else 2 if longest <= 52 else 1
-        rows = [[Paragraph(mk(o), st["opt"]) for o in opts[i:i + cols]] for i in range(0, n, cols)]
-        rows = [r + [""] * (cols - len(r)) for r in rows]
-        w = (avail - left) / cols
-        t = Table(rows, colWidths=[w] * cols, hAlign="LEFT")
-        t.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
-                               ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]))
-        return [Indenter(left=left), t, Indenter(left=-left)]
-
-    def text_of(t: str, sec_type: str) -> str:
-        return mk(_BLANK.sub("_" * 22, t)) if sec_type == "fill_blank" else mk(t)
-
-    for k, sec in enumerate(paper["sections"], 1):
-        # section bar: [A] Title ........ 7 × 1 = 7
-        badge = Table([[Paragraph(sec["letter"], st["badge"])]], colWidths=[6.2 * mm], rowHeights=[6.2 * mm])
-        badge.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), NAVY), ("ROUNDEDCORNERS", [2, 2, 2, 2]),
-                                   ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                                   ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-                                   ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
-        bar = Table([[badge, Paragraph(mk(sec["name"]), st["bar"]), Paragraph(mk(sec["formula"]), st["barr"])]],
-                    colWidths=[10 * mm, avail - 10 * mm - 42 * mm, 42 * mm])
-        sec_bad = [i for i in issues_all if i.get("section") == sec["letter"]]
-        bar.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), REDBG if sec_bad else BAND), ("ROUNDEDCORNERS", [4, 4, 4, 4]),
-                                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (0, 0), 4),
-                                 ("RIGHTPADDING", (-1, 0), (-1, 0), 6), ("TOPPADDING", (0, 0), (-1, -1), 2),
-                                 ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
-        bar.keepWithNext = 1
-        story += [Spacer(1, 2.5 * mm), bar]
-        for si in [i for i in sec_bad if i["scope"] == "section"]:
-            story.append(Paragraph(f'<font color="{RED}" size="8.5"><b>[CHECK]</b> {escape(si["message"])}</font>', st["ins"]))
-        story.append(Paragraph(mk(sec["instruction"]), st["q"], bulletText=f"Q{k}."))
-        story[-1].keepWithNext = 1
-
-        stype, qs_ = sec["type"], sec["questions"]
-        rows = _match_rows(qs_) if stype == "match" else None
-        if rows:
-            data = [[Paragraph("Column A", st["th"]), Paragraph("Column B", st["th"])]] + \
-                   [[Paragraph(mk(a), st["td"]), Paragraph(mk(b), st["td"])] for a, b in rows]
-            mt = Table(data, colWidths=[avail * 0.30, avail * 0.38], hAlign="LEFT")
-            mt.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#8e98bd")),
-                                    ("BACKGROUND", (0, 0), (-1, 0), BAND), ("LEFTPADDING", (0, 0), (-1, -1), 5),
-                                    ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
-            story += [Spacer(1, 1.5 * mm), Indenter(left=9 * mm), mt, Indenter(left=-9 * mm), Spacer(1, 2 * mm)]
-            continue
-
-        for i, q in enumerate(qs_):
-            letter = (chr(97 + i) if i < 26 else str(i + 1)) + ")"
-            body = text_of(q["text"], stype)
-            if not sec["equal_marks"] and q["marks"] is not None:
-                body += f"&nbsp;&nbsp;<b>[{fmt_frac(q['marks'])}]</b>"
-            body = hl(body, q)
-            if stype == "true_false":
-                row = Table([[Paragraph(body, st["cell"], bulletText=letter),
-                              Paragraph("(" + "&nbsp;" * 16 + ")", st["tf"])]],
-                            colWidths=[avail - 8 * mm - 26 * mm, 26 * mm], hAlign="LEFT")
-                row.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                                         ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
-                                         ("VALIGN", (0, 0), (-1, -1), "TOP")]))
-                story += [Indenter(left=8 * mm), row, Indenter(left=-8 * mm)]
-            else:
-                story.append(Paragraph(body, st["item"], bulletText=letter))
-            for v in q["visuals"]:
-                story += _image_flowables(v["path"], v["width_pct"], avail, max_img_h, missing)
-            if q["options"]:
-                story += option_block(q["options"], 14.5 * mm)
-            for j, s in enumerate(q["sub_questions"]):
-                lab = s["label"] or ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][j % 10] + ")"
-                story.append(Paragraph(text_of(s["text"], stype), st["sub"], bulletText=lab))
-                for v in s["visuals"]:
-                    story += _image_flowables(v["path"], v["width_pct"], avail, max_img_h, missing)
-                if s["options"]:
-                    story += option_block(s["options"], 21 * mm)
-
-    def border_and_footer(canvas, doc):
-        canvas.saveState()
-        canvas.setStrokeColor(NAVY)
-        canvas.setLineWidth(1)
-        canvas.roundRect(7 * mm, 7 * mm, W - 14 * mm, H - 14 * mm, 4 * mm)  # page border
-        canvas.setLineWidth(1.3)
-        canvas.line(LM, 21 * mm, W - RM, 21 * mm)
-        if cfg.get("footer_quote"):
-            canvas.setFillColor(NAVY)
-            canvas.setFont(B, 11)
-            canvas.drawCentredString(W / 2, 15.5 * mm, str(cfg["footer_quote"]))
-        canvas.setFillColor(GREY)
-        canvas.setFont(R, 8.5)
-        if cfg.get("footer_author"):
-            canvas.drawRightString(W - RM, 10.5 * mm, str(cfg["footer_author"]))
-        if cfg.get("page_numbering", True):
-            canvas.drawString(LM, 10.5 * mm, f"Page {doc.page}")
-        canvas.restoreState()
-
-    def first_page(canvas, doc):
-        border_and_footer(canvas, doc)
-
-    def later_page(canvas, doc):
-        """Continuation pages: small logo + school name so the logo is on every page."""
-        border_and_footer(canvas, doc)
-        canvas.saveState()
-        y = H - 21 * mm
-        if cfg.get("show_logo", True) and LOGO_PATH:
-            canvas.drawImage(str(LOGO_PATH), LM, y, width=12 * mm, height=12 * mm, mask="auto")
-        canvas.setFillColor(NAVY)
-        canvas.setFont(B, 13)
-        canvas.drawString(LM + 15 * mm, y + 4 * mm, str(cfg.get("school_name") or ""))
-        canvas.setStrokeColor(BOXLINE)
-        canvas.setLineWidth(0.8)
-        canvas.line(LM, y - 2 * mm, W - RM, y - 2 * mm)
-        canvas.restoreState()
-
-    def frame(top: float) -> Frame:
-        return Frame(LM, BM, avail, H - top - BM, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
-
-    doc = BaseDocTemplate(str(out_path), pagesize=A4, title=cfg.get("exam_name") or "Question Paper", author="ANIKTRON")
-    doc.addPageTemplates([PageTemplate("first", [frame(TM)], onPage=first_page),
-                          PageTemplate("later", [frame(26 * mm)], onPage=later_page)])
-    doc.build([NextPageTemplate("later")] + story)
-    return {"path": str(out_path), "notes": _font_notes(fonts, paper, missing), "missing_visuals": missing}
-
-
-def _font_notes(fonts: dict, paper: dict, missing: list) -> list[str]:
-    notes = []
-    if not fonts["embedded"]:
-        notes.append("No TrueType body font found: using built-in Times (limited Unicode, not embedded). "
-                     "Install fonts-liberation (packages.txt) or put fonts/body-regular.ttf and body-bold.ttf.")
-    alltext = " ".join(q["text"] for s in paper["sections"] for q in s["questions"])
-    if _DEVA.search(alltext):
-        if not fonts["deva"]:
-            notes.append("Devanagari text found but no Devanagari font: put one at fonts/devanagari.ttf.")
-        else:
-            try:
-                import uharfbuzz  # noqa: F401
-                notes.append("Devanagari text present: shaped with HarfBuzz. Still check the PDF visually.")
-            except ImportError:
-                notes.append("Devanagari text present but uharfbuzz is not installed: matras/conjuncts may be "
-                             "mispositioned. Add uharfbuzz to requirements.txt.")
-    if missing:
-        notes.append(f"{len(missing)} diagram image(s) could not be loaded.")
-    return notes
-
-
-def render_pdf_pages(pdf_path: str | Path, dpi: int = 80, max_pages: int = 30) -> list[bytes]:
-    """PNG bytes for each PDF page (needs PyMuPDF)."""
+def side_vals() -> dict:
+    vals = {k: str(st.session_state.get("d_" + k, "")).strip() for k in DETAIL_FIELDS}
     try:
-        import pymupdf as fitz
+        if not DETAILS_FILE.exists() or json.loads(DETAILS_FILE.read_text(encoding="utf-8")) != vals:
+            DETAILS_FILE.write_text(json.dumps(vals, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    return vals
+
+
+def details_changed(cfg: dict) -> bool:
+    return any((cfg.get(k) or "") != v for k, v in SIDE.items())
+
+
+def run_with_progress(label: str, fn, *args, **kw):
+    """Run a backend job with the full-screen round loader (ANIK-TRON in a spinning ring)."""
+    ph = st.empty()
+    ph.markdown(loader_html(1), unsafe_allow_html=True)
+
+    def on_step(node: str) -> None:
+        ph.markdown(loader_html(NODE_STAGE.get(node, 1)), unsafe_allow_html=True)
+    try:
+        res = fn(*args, on_step=on_step, **kw)
+        ph.empty()
+        return res
+    except Exception as e:
+        ph.empty()
+        st.error(f"Processing failed: {type(e).__name__}: {str(e)[:300]}")
+        return None
+
+
+# ----------------------------------------------------------------------------- shared widgets
+@st.cache_data(show_spinner=False)
+def _render(path: str, mtime: float) -> list[bytes]:
+    return paper.render_pdf_pages(path, dpi=100)
+
+
+def show_pdf(path: str | None) -> None:
+    if not path or not Path(path).exists():
+        st.info("No PDF yet.")
+        return
+    try:
+        pages = _render(path, Path(path).stat().st_mtime)
     except ImportError:
-        import fitz  # older PyMuPDF
+        st.warning("Install PyMuPDF (pip install pymupdf) to preview PDF pages here.")
+        return
+    if len(pages) == 1:
+        st.image(pages[0], width="stretch")
+    else:
+        for t, img in zip(st.tabs([f"Page {i + 1}" for i in range(len(pages))]), pages):
+            t.image(img, width="stretch")
+
+
+def issues_banner(ap: dict) -> None:
+    issues = ap.get("issues") or []
+    if not issues:
+        st.markdown('<div class="ok-banner">✅ No problems found. Check the preview and approve.</div>', unsafe_allow_html=True)
+        return
+    errs = sum(1 for i in issues if i["level"] == "error")
+    rows = "".join(f'<li class="{i["level"]}"><b>{esc(i["pos"] or "Paper")}</b> · {esc(i["message"])}</li>' for i in issues[:8])
+    more = f'<li>…and {len(issues) - 8} more</li>' if len(issues) > 8 else ""
+    st.markdown(f'<div class="issues"><div class="issues-t">⚠️ {len(issues)} thing(s) to check · {errs} serious</div>'
+                f'<ul>{rows}{more}</ul></div>', unsafe_allow_html=True)
+
+
+def sections_overview(ap: dict) -> None:
+    by_sec: dict[str, list[dict]] = {}
+    for i in ap.get("issues") or []:
+        if i.get("section"):
+            by_sec.setdefault(i["section"], []).append(i)
+    for s in ap["sections"]:
+        bad = by_sec.get(s["letter"], [])
+        why = "".join(f'<div class="why">{esc(i["pos"])} · {esc(i["message"])}</div>' for i in bad)
+        st.markdown(f'<div class="sec-card{" bad" if bad else ""}"><b>{esc(s["letter"])} · {esc(s["name"])}</b> '
+                    f'<span style="color:#667781">{esc(s["formula"])}</span>{why}</div>', unsafe_allow_html=True)
+
+
+def issue_maps(ap: dict) -> tuple[dict, dict]:
+    by_q: dict[str, list[dict]] = {}
+    pos: dict[str, str] = {}
+    for s in ap["sections"]:
+        for q in s["questions"]:
+            pos[q["question_id"]] = q.get("pos", "")
+            if q.get("issues"):
+                by_q[q["question_id"]] = q["issues"]
+    return by_q, pos
+
+
+def confidence_badge(c: float, review: bool) -> str:
+    return ("🔴" if c < 0.6 else "🟡" if (c < 0.85 or review) else "🟢") + f" {c:.0%}"
+
+
+def no_paper(v: dict) -> bool:
+    """True (and shows the reason + rescan) when extraction produced nothing to arrange."""
+    if v.get("arranged_paper"):
+        return False
+    st.error("No questions were extracted, so there is nothing to review yet.")
+    errs = (v.get("quality_report") or {}).get("errors", []) + v.get("errors", [])[-8:]
+    for e in errs:
+        st.warning(e)
+    st.caption("Fix the cause above (usually the API key or model), then rescan the same upload.")
+    note = st.text_input("Rescan instructions (optional)", key="nopaper_note")
+    if st.button("↩ Rescan now", type="primary", width="stretch"):
+        if run_with_progress("Rescanning", backend.resume_job, current_job(), "reject", None, scan_instructions=note):
+            st.session_state.pop("wc_key", None)
+            st.rerun()
+    return True
+
+
+def thumbs_html(files: list) -> str:
     out = []
-    with fitz.open(str(pdf_path)) as d:
-        for i, p in enumerate(d):
-            if i >= max_pages:
-                break
-            out.append(p.get_pixmap(dpi=dpi).tobytes("png"))
-    return out
-
-
-def check_pdf(pdf_path: str | Path, paper: dict, build_info: dict) -> dict:
-    """Quality checks: page size, overflow, missing diagrams, numbering, marks."""
-    issues: list[str] = []
-    rep: dict[str, Any] = {"issues": issues, "notes": build_info.get("notes", [])}
-    nums = [q["display_number"] for s in paper["sections"] for q in s["questions"]]
-    if nums != list(range(1, len(nums) + 1)):
-        issues.append("Question numbering is not sequential.")
-    if build_info.get("missing_visuals"):
-        issues.append(f"Missing diagrams: {len(build_info['missing_visuals'])}")
-    issues += paper.get("warnings", [])
-    try:
-        try:
-            import pymupdf as fitz
-        except ImportError:
-            import fitz
-        with fitz.open(str(pdf_path)) as d:
-            rep["pages"] = len(d)
-            for i, p in enumerate(d, 1):
-                w, h = p.rect.width, p.rect.height
-                if abs(w - 595.28) > 2 or abs(h - 841.89) > 2:
-                    issues.append(f"Page {i} is not A4 ({w:.0f}x{h:.0f} pt).")
-                for b in p.get_text("blocks"):
-                    if b[2] > w - 40 or b[3] > h - 10:
-                        issues.append(f"Page {i}: content may touch or overflow the margin.")
-                        break
-    except ImportError:
-        rep["pages"] = None
-        issues.append("PyMuPDF not installed: page-size and overflow checks skipped.")
-    rep["ok"] = not any(not i.startswith(("Possible duplicate", "PyMuPDF")) for i in issues)
-    return rep
-"TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
-                                         ("VALIGN", (0, 0), (-1, -1), "TOP")]))
-                story += [Indenter(left=8 * mm), row, Indenter(left=-8 * mm)]
-            else:
-                story.append(Paragraph(body, st["item"], bulletText=letter))
-            for v in q["visuals"]:
-                story += _image_flowables(v["path"], v["width_pct"], avail, max_img_h, missing)
-            if q["options"]:
-                story += option_block(q["options"], 14.5 * mm)
-            for j, s in enumerate(q["sub_questions"]):
-                lab = s["label"] or ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][j % 10] + ")"
-                story.append(Paragraph(text_of(s["text"], stype), st["sub"], bulletText=lab))
-                for v in s["visuals"]:
-                    story += _image_flowables(v["path"], v["width_pct"], avail, max_img_h, missing)
-                if s["options"]:
-                    story += option_block(s["options"], 21 * mm)
-
-    def decorate(canvas, doc):
-        canvas.saveState()
-        canvas.setStrokeColor(NAVY)
-        canvas.setLineWidth(1)
-        canvas.roundRect(7 * mm, 7 * mm, W - 14 * mm, H - 14 * mm, 4 * mm)  # page border
-        canvas.setLineWidth(1.3)
-        canvas.line(LM, 21 * mm, W - RM, 21 * mm)
-        if cfg.get("footer_quote"):
-            canvas.setFillColor(NAVY)
-            canvas.setFont(B, 11)
-            canvas.drawCentredString(W / 2, 15.5 * mm, str(cfg["footer_quote"]))
-        canvas.setFillColor(GREY)
-        canvas.setFont(R, 8.5)
-        if cfg.get("footer_author"):
-            canvas.drawRightString(W - RM, 10.5 * mm, str(cfg["footer_author"]))
-        if cfg.get("page_numbering", True):
-            canvas.drawString(LM, 10.5 * mm, f"Page {doc.page}")
-        canvas.restoreState()
-
-    doc = SimpleDocTemplate(str(out_path), pagesize=A4, leftMargin=LM, rightMargin=RM, topMargin=TM,
-                            bottomMargin=BM, title=cfg.get("exam_name") or "Question Paper", author="ANIKTRON")
-    doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
-    return {"path": str(out_path), "notes": _font_notes(fonts, paper, missing), "missing_visuals": missing}
-
-
-def _font_notes(fonts: dict, paper: dict, missing: list) -> list[str]:
-    notes = []
-    if not fonts["embedded"]:
-        notes.append("No TrueType body font found: using built-in Times (limited Unicode, not embedded). "
-                     "Install fonts-liberation (packages.txt) or put fonts/body-regular.ttf and body-bold.ttf.")
-    alltext = " ".join(q["text"] for s in paper["sections"] for q in s["questions"])
-    if _DEVA.search(alltext):
-        if not fonts["deva"]:
-            notes.append("Devanagari text found but no Devanagari font: put one at fonts/devanagari.ttf.")
-        else:
+    for f in files:
+        if Path(f.name).suffix.lower() in backend.IMAGE_EXT:
             try:
-                import uharfbuzz  # noqa: F401
-                notes.append("Devanagari text present: shaped with HarfBuzz. Still check the PDF visually.")
-            except ImportError:
-                notes.append("Devanagari text present but uharfbuzz is not installed: matras/conjuncts may be "
-                             "mispositioned. Add uharfbuzz to requirements.txt.")
-    if missing:
-        notes.append(f"{len(missing)} diagram image(s) could not be loaded.")
-    return notes
+                from PIL import Image
+                im = Image.open(io.BytesIO(f.getvalue()))
+                im.thumbnail((200, 260))
+                buf = io.BytesIO()
+                im.convert("RGB").save(buf, "JPEG", quality=70)
+                out.append(f'<img src="data:image/jpeg;base64,{base64.b64encode(buf.getvalue()).decode()}"/>')
+                continue
+            except Exception:
+                pass
+        out.append('<img alt="file" src="data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'78\' height=\'98\'><rect width=\'78\' height=\'98\' fill=\'%23d9fdd3\'/></svg>"/>')
+    return f'<div class="thumbs">{"".join(out)}</div>'
 
 
-def render_pdf_pages(pdf_path: str | Path, dpi: int = 80, max_pages: int = 30) -> list[bytes]:
-    """PNG bytes for each PDF page (needs PyMuPDF)."""
-    try:
-        import pymupdf as fitz
-    except ImportError:
-        import fitz  # older PyMuPDF
-    out = []
-    with fitz.open(str(pdf_path)) as d:
-        for i, p in enumerate(d):
-            if i >= max_pages:
-                break
-            out.append(p.get_pixmap(dpi=dpi).tobytes("png"))
-    return out
+def subject_choices() -> tuple[list[str], dict]:
+    subjects = backend.list_subjects()
+    labels = {"auto": "Automatic detection"} | {s["id"]: s["name"] for s in subjects}
+    return list(labels), labels
 
 
-def check_pdf(pdf_path: str | Path, paper: dict, build_info: dict) -> dict:
-    """Quality checks: page size, overflow, missing diagrams, numbering, marks."""
-    issues: list[str] = []
-    rep: dict[str, Any] = {"issues": issues, "notes": build_info.get("notes", [])}
-    nums = [q["display_number"] for s in paper["sections"] for q in s["questions"]]
-    if nums != list(range(1, len(nums) + 1)):
-        issues.append("Question numbering is not sequential.")
-    if build_info.get("missing_visuals"):
-        issues.append(f"Missing diagrams: {len(build_info['missing_visuals'])}")
-    issues += paper.get("warnings", [])
-    try:
-        try:
-            import pymupdf as fitz
-        except ImportError:
-            import fitz
-        with fitz.open(str(pdf_path)) as d:
-            rep["pages"] = len(d)
-            for i, p in enumerate(d, 1):
-                w, h = p.rect.width, p.rect.height
-                if abs(w - 595.28) > 2 or abs(h - 841.89) > 2:
-                    issues.append(f"Page {i} is not A4 ({w:.0f}x{h:.0f} pt).")
-                for b in p.get_text("blocks"):
-                    if b[2] > w - 40 or b[3] > h - 10:
-                        issues.append(f"Page {i}: content may touch or overflow the margin.")
-                        break
-    except ImportError:
-        rep["pages"] = None
-        issues.append("PyMuPDF not installed: page-size and overflow checks skipped.")
-    rep["ok"] = not any(not i.startswith(("Possible duplicate", "PyMuPDF")) for i in issues)
-    return rep
- 
+# ----------------------------------------------------------------------------- landing
+def intro_html() -> str:
+    logo = img_uri(LOGO)
+    img = f'<img class="fin-logo" src="{logo}"/>' if logo else ""
+    return ('<div class="intro"><a class="intro-skip" href="?intro=0" target="_self">Skip</a>'
+            '<div class="g g1">नमस्ते</div><div class="g g2">Hello</div><div class="g g3">வணக்கம்</div>'
+            '<div class="g g4">নমস্কার</div>'
+            f'<div class="fin">{img}<div class="fin-namaste">नमस्ते !!!</div>'
+            '<div class="fin-sub">Teacher of SN CBSE</div></div></div>')
+
+
+def landing() -> None:
+    if not st.session_state.get("intro_shown") and st.query_params.get("intro") != "0":
+        st.markdown(intro_html(), unsafe_allow_html=True)  # plays once per visit, then fades out by itself
+    st.session_state["intro_shown"] = True
+    logo = img_uri(LOGO)
+    img = f'<img class="land-logo" src="{logo}"/>' if logo else ""
+    st.markdown(f'<div class="landing">{img}<div class="namaste">नमस्ते !!!</div>'
+                f'<div class="land-school">Teacher of SN CBSE</div><div class="land-sub">Birpur · Supaul · Bihar</div></div>',
+                unsafe_allow_html=True)
+    detail_input("land", "teacher", placeholder="Enter teacher name…")
+    st.markdown('<div class="pick-title">How do you want to work?</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pick"><h4>⚡ Simple</h4><p>Upload photos of the paper. We do everything and '
+                'show the preview. You check it and download the PDF.</p></div>', unsafe_allow_html=True)
+    if st.button("Use Simple", type="primary", width="stretch", key="pick_simple"):
+        set_mode("simple")
+    st.markdown('<div class="pick pro"><h4>🛠 Pro</h4><p>Full control: arrange sections, edit every question, '
+                'fix diagrams, school details and more.</p></div>', unsafe_allow_html=True)
+    if st.button("Use Pro", width="stretch", key="pick_pro"):
+        set_mode("pro")
+    st.markdown(dev_card_html(), unsafe_allow_html=True)
+
+
+# ----------------------------------------------------------------------------- SIMPLE mode
+def page_simple() -> None:
+    st.markdown('<div class="page-title">⚡ Simple</div>', unsafe_allow_html=True)
+    stt = STT
+    if stt and stt["values"]:
+        if stt["status"] == "completed":
+            return simple_done(stt)
+        if stt["status"] == "awaiting_approval":
+            return simple_preview(stt)
+    simple_upload()
+
+
+def simple_upload() -> None:
+    ctr = st.session_state.setdefault("simple_ctr", 0)
+    st.markdown("#### 1 · Upload the question paper")
+    st.caption("Photos of the pages (in order), or a Word / text file.")
+    files = st.file_uploader("Tap to choose photos or a file", accept_multiple_files=True, key=f"simple_up_{ctr}",
+                             type=["jpg", "jpeg", "png", "webp", "tif", "tiff", "docx", "txt"],
+                             label_visibility="collapsed")
+    good = []
+    for f in files or []:
+        err = backend.validate_upload(f.name, f.size)
+        if err:
+            st.error(err)
+        else:
+            good.append(f)
+    if good:
+        st.markdown(thumbs_html(good), unsafe_allow_html=True)
+        st.caption(f"{len(good)} file(s) ready")
+    ids, labels = subject_choices()
+    with st.expander("More details (optional)"):
+        subject = st.selectbox("Subject", ids, format_func=labels.get)
+        a, b = st.columns(2)
+        exam = a.text_input("Exam name", placeholder="e.g. Unit 2 Examination")
+        cls = b.text_input("Class", placeholder="e.g. 8")
+        sec = a.text_input("Section", placeholder="e.g. A")
+        mx = b.text_input("Maximum marks", placeholder="e.g. 25")
+        dur = a.text_input("Time", placeholder="e.g. 1 hour")
+    st.markdown("#### 2 · Make the paper")
+    if st.button("✨ Make question paper", type="primary", width="stretch", disabled=not good):
+        job = backend.new_job_id()
+        recs = backend.save_uploads(job, [(f.name, f.getvalue()) for f in good])
+        cfg = {"exam_name": exam, "class": cls, "section": sec, "duration": dur,
+               "maximum_marks": backend._num(mx), "subject": labels[subject] if subject != "auto" else "", **SIDE}
+        set_job(job)
+        if run_with_progress("Starting", backend.start_job, job, recs, subject, cfg, name=exam or "Question paper"):
+            st.session_state["simple_ctr"] = ctr + 1
+            st.rerun()
+
+
+def simple_preview(stt: dict) -> None:
+    v, job = stt["values"], current_job()
+    if no_paper(v):
+        if st.button("🔄 Start over", width="stretch"):
+            clear_job()
+            st.rerun()
+        return
+    ap = v["arranged_paper"]
+    st.markdown("#### 3 · Check the preview")
+    issues_banner(ap)
+    show_pdf(v.get("preview_pdf_path"))
+    st.caption("Red text in this preview shows what to check. The final PDF will not have red marks.")
+    has_err = any(i["level"] == "error" for i in ap.get("issues", []))
+    ack = True
+    if has_err:
+        ack = st.checkbox("I checked the serious problems above and want to continue")
+    changed = details_changed(ap["config"])
+    if st.button("✅ Approve and download PDF", type="primary", width="stretch", disabled=not ack):
+        ok = True
+        if changed:
+            ok = bool(run_with_progress("Applying details", backend.resume_job, job, "edit", {"paper_config": dict(SIDE)}))
+        if ok and run_with_progress("Making your PDF", backend.resume_job, job, "approve", None):
+            st.rerun()
+    c1, c2 = st.columns(2)
+    if c1.button("✏️ Fix problems in Pro", width="stretch"):
+        st.session_state["goto"] = "Approve"
+        set_mode("pro")
+    if c2.button("🔄 Start over", width="stretch"):
+        clear_job()
+        st.rerun()
+
+
+def simple_done(stt: dict) -> None:
+    v = stt["values"]
+    path = v["final_pdf_path"]
+    st.markdown('<div class="ok-banner">🎉 Your question paper is ready</div>', unsafe_allow_html=True)
+    st.download_button("⬇ Download PDF", Path(path).read_bytes(), file_name=Path(path).name,
+                       mime="application/pdf", type="primary", width="stretch")
+    for n in (v.get("pdf_report") or {}).get("notes", []):
+        st.info(n)
+    show_pdf(path)
+    if st.button("➕ New question paper", width="stretch"):
+        clear_job()
+        st.rerun()
+
+
+# ----------------------------------------------------------------------------- PRO mode
+def page_dashboard() -> None:
+    st.markdown('<div class="hero"><div class="wordmark">ANIK-TRON</div>'
+                '<div class="tagline">a Question Scanner to PDF · Pro</div></div>', unsafe_allow_html=True)
+    teacher_box("pro_home", expanded=True)
+    jobs = backend.list_jobs()
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Papers", len(jobs))
+    c2.metric("To review", sum(j.get("status") == "awaiting_approval" for j in jobs))
+    c3.metric("Done", sum(j.get("status") == "completed" for j in jobs))
+    if st.button("➕ New question paper", type="primary", width="stretch"):
+        clear_job()
+        st.session_state.pop("pages", None)
+        goto("New Scan")
+    st.markdown("#### Recent projects")
+    if not jobs:
+        st.info("No projects yet.")
+    for j in jobs[:15]:
+        status = {"awaiting_approval": "🟠 Awaiting review", "completed": "🟢 Completed", "running": "🔵 Running",
+                  "error": "🔴 Error"}.get(j.get("status"), j.get("status", ""))
+        with st.container(border=True):
+            st.write(f"**{j.get('name', j['job_id'])}** · {j.get('subject', '')}")
+            st.caption(f"{status} · {j['created'][:16].replace('T', ' ')} · `{j['job_id']}`")
+            if j.get("error"):
+                st.caption(j["error"])
+            if st.button("Open", key=f"open_{j['job_id']}", width="stretch"):
+                set_job(j["job_id"])
+                goto("PDF" if j.get("status") == "completed" else "Approve")
+
+
+def page_upload() -> None:
+    st.markdown('<div class="page-title">New Scan</div>', unsafe_allow_html=True)
+    teacher_box("pro_up", expanded=False)
+    pages: list[dict] = st.session_state.setdefault("pages", [])
+    ctr = st.session_state.setdefault("uploader_ctr", 0)
+    imgs = st.file_uploader("📷 Drop images here (JPG, PNG, WEBP, TIFF). Several pages allowed.",
+                            type=["jpg", "jpeg", "png", "webp", "tif", "tiff"], accept_multiple_files=True,
+                            key=f"img_up_{ctr}")
+    with st.expander("Or upload a DOCX / TXT question file"):
+        docs = st.file_uploader("DOCX or TXT", type=["docx", "txt"], accept_multiple_files=True, key=f"doc_up_{ctr}")
+    new = list(imgs or []) + list(docs or [])
+    if new:
+        for f in new:
+            err = backend.validate_upload(f.name, f.size)
+            if err:
+                st.error(err)
+            else:
+                pages.append({"name": f.name, "data": f.getvalue()})
+        st.session_state["uploader_ctr"] = ctr + 1
+        st.rerun()
+    if pages:
+        st.markdown("#### Pages (in order)")
+        for i, p in enumerate(pages):
+            c0, c1, c2, c3, c4 = st.columns([1.3, 4, 1, 1, 1])
+            if Path(p["name"]).suffix.lower() in backend.IMAGE_EXT:
+                c0.image(p["data"], width=70)
+            else:
+                c0.write("📄")
+            c1.write(f"**{i + 1}.** {p['name']}")
+            if c2.button("↑", key=f"up{i}") and i > 0:
+                pages[i - 1], pages[i] = pages[i], pages[i - 1]
+                st.rerun()
+            if c3.button("↓", key=f"dn{i}") and i < len(pages) - 1:
+                pages[i + 1], pages[i] = pages[i], pages[i + 1]
+                st.rerun()
+            if c4.button("✕", key=f"rm{i}"):
+                pages.pop(i)
+                st.rerun()
+    ids, labels = subject_choices()
+    subject = st.selectbox("Subject", ids, format_func=labels.get)
+    name = st.text_input("Project name")
+    with st.expander("Paper settings (optional, can be changed later)"):
+        a, b = st.columns(2)
+        exam = a.text_input("Exam name")
+        cls = b.text_input("Class")
+        sec = a.text_input("Section")
+        dur = b.text_input("Duration")
+        mx = a.text_input("Maximum marks")
+    scan_note = st.text_area("Scan instructions (optional)", placeholder="e.g. Page 2 is rotated; questions are in Hindi.")
+    if st.button("🔍 Scan", type="primary", width="stretch", disabled=not pages):
+        job = backend.new_job_id()
+        recs = backend.save_uploads(job, [(p["name"], p["data"]) for p in pages])
+        cfg = {"exam_name": exam, "class": cls, "section": sec, "duration": dur, "maximum_marks": backend._num(mx),
+               "subject": labels[subject] if subject != "auto" else "", **SIDE}
+        set_job(job)
+        if run_with_progress("Starting", backend.start_job, job, recs, subject, cfg, name=name, scan_instructions=scan_note):
+            st.session_state.pop("pages", None)
+            goto("Extracted")
+
+
+def page_extraction() -> None:
+    st.markdown('<div class="page-title">Extracted</div>', unsafe_allow_html=True)
+    stt = STT
+    if not stt or not stt["values"]:
+        st.info("No job selected.")
+        return
+    v = stt["values"]
+    qr = v.get("quality_report", {})
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Questions", qr.get("num_questions", 0))
+    c2.metric("Diagrams", qr.get("num_visuals", 0))
+    c3.metric("Review", qr.get("needs_review_count", 0))
+    c4.metric("Confidence", f"{qr.get('average_confidence', 0):.0%}")
+    for e in qr.get("errors", []) + v.get("errors", [])[-8:]:
+        st.error(e)
+    for w in qr.get("warnings", []):
+        st.warning(w)
+    tabs = st.tabs(["Questions", "Diagrams", "JSON"])
+    with tabs[0]:
+        for q in v.get("extracted_questions", []):
+            tag = confidence_badge(q["confidence"], q["needs_review"])
+            with st.expander(f"{tag}  Q{q.get('original_number') or '?'} (p{q['source_page']})  {q['text'][:60]}"):
+                st.text(q["text"])
+                for o in q["options"]:
+                    st.text(o)
+                if q["needs_review"]:
+                    st.warning(q.get("uncertainty_notes") or "Needs review")
+                for s in q["sub_questions"]:
+                    st.text(f"{s.get('original_number') or ''} {s['text']}")
+    with tabs[1]:
+        for va in v.get("visual_assets", []):
+            if Path(va["source_crop"]).exists():
+                st.image(va["source_crop"], width=260)
+            st.caption(f"**{va['visual_id']}** · {va['type']} · page {va['source_page']} · {va['description']}")
+    with tabs[2]:
+        hist = v.get("extraction_history", [])
+        if hist and Path(hist[-1]["json"]).exists():
+            st.json(json.loads(Path(hist[-1]["json"]).read_text(encoding="utf-8")), expanded=False)
+    if stt["status"] == "awaiting_approval" and st.button("Continue to arrangement ➜", type="primary", width="stretch"):
+        goto("Arrange")
+
+
+def working_copy(v: dict) -> tuple[list[dict], dict]:
+    key = f"wc_{current_job()}_{v.get('arrangement_version', 0)}_{v.get('extraction_version', 1)}"
+    if st.session_state.get("wc_key") != key:
+        edits = v.get("human_edits") or {}
+        st.session_state["wc_key"] = key
+        st.session_state["wq"] = deepcopy(edits.get("questions") or v.get("extracted_questions", []))
+        st.session_state["wv"] = deepcopy(edits.get("visuals") or {})
+    return st.session_state["wq"], st.session_state["wv"]
+
+
+def question_editor(wq: list[dict], text_mode: bool, ap: dict) -> None:
+    by_q, pos = issue_maps(ap)
+    for i, q in enumerate(wq):
+        qid = q["question_id"]
+        qi = by_q.get(qid, [])
+        serious = any(x["level"] == "error" for x in qi)
+        flag = "🔴" if serious else "🟠" if qi else confidence_badge(q.get("confidence", 0), q.get("needs_review", False))
+        with st.expander(f"{flag} {pos.get(qid, '')}  {q['text'][:50]}", expanded=serious):
+            for x in qi:
+                (st.error if x["level"] == "error" else st.warning)(x["message"])
+            if q.get("needs_review") and not qi:
+                st.warning(q.get("uncertainty_notes") or "Needs review")
+            if text_mode:
+                q["text"] = st.text_area("Text", q["text"], key=f"t_{qid}", height=120)
+                opts = st.text_area("Options (one per line)", "\n".join(q["options"]), key=f"o_{qid}")
+                q["options"] = [o for o in opts.split("\n") if o.strip()]
+                for s in q["sub_questions"]:
+                    s["text"] = st.text_area(f"Sub-question {s.get('original_number') or ''}", s["text"], key=f"s_{s['question_id']}")
+                q["needs_review"] = st.checkbox("Still needs review", q.get("needs_review", False), key=f"nr_{qid}")
+            else:
+                a, b = st.columns(2)
+                q["marks"] = backend._num(a.text_input("Marks", paper.fmt_marks(q.get("marks")), key=f"m_{qid}"))
+                types = paper.SECTION_ORDER
+                q["question_type"] = b.selectbox("Type", types, index=types.index(paper.classify_question(q)), key=f"ty_{qid}")
+            c1, c2, c3, c4 = st.columns([1, 1, 2, 1])
+            if c1.button("↑", key=f"u_{qid}") and i > 0:
+                wq[i - 1], wq[i] = wq[i], wq[i - 1]
+                st.rerun()
+            if c2.button("↓", key=f"d_{qid}") and i < len(wq) - 1:
+                wq[i + 1], wq[i] = wq[i], wq[i + 1]
+                st.rerun()
+            ok = c3.checkbox("Confirm delete", key=f"cd_{qid}")
+            if c4.button("Delete", key=f"del_{qid}", disabled=not ok):
+                wq.pop(i)
+                st.rerun()
+
+
+def submit_edit(job: str, edits: dict, then: str | None = None) -> None:
+    if run_with_progress("Rebuilding arrangement", backend.resume_job, job, "edit", edits):
+        if then:
+            goto(then)
+        st.rerun()
+
+
+def page_arrangement() -> None:
+    st.markdown('<div class="page-title">Arrange</div>', unsafe_allow_html=True)
+    stt = STT
+    if not stt or stt["status"] != "awaiting_approval":
+        st.info("Nothing to review yet. Upload and scan a paper first.")
+        return
+    v = stt["values"]
+    if no_paper(v):
+        return
+    ap = v["arranged_paper"]
+    cfg = ap["config"]
+    wq, wv = working_copy(v)
+    issues_banner(ap)
+    sections_overview(ap)
+    with st.expander("Paper settings"):
+        a, b = st.columns(2)
+        c = {"school_name": a.text_input("School", cfg.get("school_name", "")),
+             "exam_name": b.text_input("Exam", cfg.get("exam_name", "")),
+             "class": a.text_input("Class", cfg.get("class", "")),
+             "subject": b.text_input("Subject", cfg.get("subject", "")),
+             "duration": a.text_input("Duration", cfg.get("duration", "")),
+             "maximum_marks": backend._num(b.text_input("Maximum marks", paper.fmt_marks(cfg.get("maximum_marks")))),
+             "question_order": a.selectbox("Question order", ["by_type", "original"],
+                                           index=["by_type", "original"].index(cfg.get("question_order", "by_type")),
+                                           format_func={"by_type": "Group by type", "original": "Original order"}.get),
+             "section": b.text_input("Section (A / B / C)", cfg.get("section", "")),
+             "layout": a.selectbox("PDF design", ["school", "flat"], index=["school", "flat"].index(cfg.get("layout", "school")),
+                                   format_func={"school": "School design", "flat": "Plain"}.get),
+             "general_instructions": st.text_area("General instructions", cfg.get("general_instructions", "")),
+             "address_lines": st.text_area("Address lines under school name", cfg.get("address_lines", ""))}
+        titles = {}
+        for t in paper.SECTION_ORDER[:-1]:
+            titles[t] = st.text_input(f"Section title: {t}", cfg.get("section_titles", {}).get(t, ""), key=f"st_{t}")
+        c["section_titles"] = {k: x for k, x in titles.items() if x}
+        st.markdown("**Sections: internal choice and instruction**")
+        attempt, instr = {}, {}
+        for sec in ap["sections"]:
+            t = sec["type"]
+            n = st.number_input(f"{sec['letter']} · attempt any (0 = all)", 0, 30, int(sec.get("attempt") or 0), key=f"at_{t}")
+            if n:
+                attempt[t] = int(n)
+            ins = st.text_input(f"{sec['letter']} · instruction (empty = automatic)",
+                                (cfg.get("section_instructions") or {}).get(t, ""), key=f"in_{t}",
+                                placeholder=sec.get("instruction", ""))
+            if ins.strip():
+                instr[t] = ins.strip()
+        c["section_attempt"], c["section_instructions"] = attempt, instr
+        c.update(SIDE)
+    st.markdown("#### Questions: order, marks, type")
+    question_editor(wq, False, ap)
+    if st.button("Save and continue to approval ➜", type="primary", width="stretch"):
+        submit_edit(current_job(), {"questions": wq, "visuals": wv, "paper_config": c}, then="Approve")
+    if st.button("💾 Save only", width="stretch"):
+        submit_edit(current_job(), {"questions": wq, "visuals": wv, "paper_config": c})
+
+
+def diagram_editor(v: dict, wv: dict) -> None:
+    job = current_job()
+    if not v.get("visual_assets"):
+        st.caption("No diagrams found in this paper.")
+    for va in v.get("visual_assets", []):
+        vid = va["visual_id"]
+        e = wv.setdefault(vid, {"crop": [0, 0, 0, 0], "width_pct": va.get("width_pct", 60)})
+        with st.expander(f"Diagram {vid} · {va['type']}"):
+            shown = va.get("edited_crop") or va["source_crop"]
+            if Path(shown).exists():
+                st.image(shown, width=300)
+            up = st.file_uploader("Replace diagram", type=["png", "jpg", "jpeg"], key=f"rep_{vid}")
+            if up:
+                d = backend.ASSETS_DIR / job / "replacements"
+                d.mkdir(parents=True, exist_ok=True)
+                p = d / f"{vid}{Path(up.name).suffix.lower()}"
+                p.write_bytes(up.getvalue())
+                e["replacement"] = str(p)
+            a, b = st.columns(2)
+            e["crop"] = [a.slider("Trim left %", 0, 40, int(e["crop"][0]), key=f"cl_{vid}"),
+                         b.slider("Trim top %", 0, 40, int(e["crop"][1]), key=f"ct_{vid}"),
+                         a.slider("Trim right %", 0, 40, int(e["crop"][2]), key=f"cr_{vid}"),
+                         b.slider("Trim bottom %", 0, 40, int(e["crop"][3]), key=f"cb_{vid}")]
+            e["width_pct"] = st.slider("Width on paper %", 20, 100, int(e["width_pct"]), key=f"w_{vid}")
+
+
+def page_approval() -> None:
+    st.markdown('<div class="page-title">Approve</div>', unsafe_allow_html=True)
+    stt = STT
+    if not stt or stt["status"] != "awaiting_approval":
+        st.info("Nothing to review yet. Upload and scan a paper first.")
+        return
+    v, job = stt["values"], current_job()
+    if no_paper(v):
+        return
+    ap = v["arranged_paper"]
+    wq, wv = working_copy(v)
+    issues_banner(ap)
+    show_pdf(v.get("preview_pdf_path"))
+    st.caption("Red text in this preview shows what to check. The final PDF will not have red marks.")
+    t1, t2 = st.tabs(["✏️ Edit text", "🖼 Diagrams"])
+    with t1:
+        question_editor(wq, True, ap)
+    with t2:
+        diagram_editor(v, wv)
+    st.divider()
+    pending = sum(1 for q in wq if q.get("needs_review"))
+    ack = True
+    if pending:
+        ack = st.checkbox(f"I reviewed the {pending} uncertain question(s) and accept the paper as it is.")
+    changed = details_changed(ap["config"])
+    if changed:
+        st.info("Teacher details changed. Tap Save edits to refresh the preview (Approve also applies them).")
+    if st.button("✅ Approve and generate PDF", type="primary", width="stretch", disabled=not ack):
+        ok = True
+        if changed:
+            ok = bool(run_with_progress("Applying details", backend.resume_job, job, "edit",
+                                        {"questions": wq, "visuals": wv, "paper_config": dict(SIDE)}))
+        if ok and run_with_progress("Making your PDF", backend.resume_job, job, "approve", {"questions": wq, "visuals": wv}):
+            goto("PDF")
+    if st.button("💾 Save edits and rebuild preview", width="stretch"):
+        submit_edit(job, {"questions": wq, "visuals": wv, "paper_config": dict(SIDE)})
+    note = st.text_input("Rescan instructions", key="rescan_note")
+    if st.button("↩ Reject and rescan", width="stretch"):
+        if run_with_progress("Rescanning", backend.resume_job, job, "reject", None, scan_instructions=note):
+            st.session_state.pop("wc_key", None)
+            goto("Extracted")
+
+
+def page_output() -> None:
+    st.markdown('<div class="page-title">PDF</div>', unsafe_allow_html=True)
+    stt = STT
+    if not stt or stt["status"] != "completed":
+        st.info("The final PDF appears here after approval.")
+        return
+    v = stt["values"]
+    path = v["final_pdf_path"]
+    st.download_button("⬇ Download PDF", Path(path).read_bytes(), file_name=Path(path).name,
+                       mime="application/pdf", type="primary", width="stretch")
+    rep = v.get("pdf_report", {})
+    for n in rep.get("notes", []):
+        st.info(n)
+    for i in rep.get("issues", []):
+        st.warning(i)
+    show_pdf(path)
+    ap = v["arranged_paper"]
+    with st.expander("Document metadata"):
+        st.json({"job_id": v["job_id"], "subject": v["subject"], "questions": ap["question_count"],
+                 "total_marks": ap["total_marks"], "pages": rep.get("pages"), "config": ap["config"]}, expanded=False)
+
+
+PRO_PAGES = {"Home": page_dashboard, "New Scan": page_upload, "Extracted": page_extraction,
+             "Arrange": page_arrangement, "Approve": page_approval, "PDF": page_output}
+
+
+def page_pro() -> None:
+    if "goto" in st.session_state:
+        st.session_state["nav"] = st.session_state.pop("goto")
+    elif "nav" not in st.session_state:
+        st.session_state["nav"] = ("PDF" if STT and STT["status"] == "completed" else
+                                   "Approve" if STT and STT["status"] == "awaiting_approval" else "Home")
+    sel = st.segmented_control("Menu", PAGES, key="nav", label_visibility="collapsed")
+    page = sel or st.session_state.get("last_page", "Home")
+    st.session_state["last_page"] = page
+    PRO_PAGES[page]()
+
+
+# ----------------------------------------------------------------------------- router
+init_details()
+SIDE = side_vals()
+if "mode" not in st.session_state:
+    st.session_state["mode"] = st.query_params.get("mode")
+MODE = st.session_state.get("mode")
+STT = load_status() if MODE else None
+
+st.markdown(header_html(), unsafe_allow_html=True)
+
+if MODE not in ("simple", "pro"):
+    landing()
+else:
+    if st.button("← Change mode", key="chg_mode"):
+        set_mode(None)
+    st.markdown(stepper_html(*stage_of(STT)), unsafe_allow_html=True)
+    page_simple() if MODE == "simple" else page_pro()
+    st.divider()
+    st.markdown(dev_card_html(small=True), unsafe_allow_html=True)
+    with st.expander("⚙️ Settings and diagnostics"):
+        if current_job():
+            st.caption(f"Job `{current_job()}`")
+        st.caption(f"Model: `{backend.default_model()}`")
+        st.caption("Gemini key: " + ("set" if os.getenv("GOOGLE_API_KEY") else "MISSING")
+                   + " · Groq (Qwen) key: " + ("set" if os.getenv("GROQ_API_KEY") else "not set")
+                   + " · OpenRouter key: " + ("set" if os.getenv("OPENROUTER_API_KEY") else "not set"))
+        if st.button("List Gemini models"):
+            try:
+                from google import genai
+                _c = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+                st.session_state["model_list"] = sorted(
+                    m.name.replace("models/", "") for m in _c.models.list()
+                    if "generateContent" in (m.supported_actions or []))
+            except Exception as e:
+                st.error(f"{type(e).__name__}: {str(e)[:300]}")
+        if st.session_state.get("model_list"):
+            _pick = st.selectbox("Use model (this session)", st.session_state["model_list"])
+            if st.button("Use and test this model"):
+                os.environ["DEFAULT_VISION_MODEL"] = _pick
+                try:
+                    st.success("OK: " + backend._call_gemini('Reply with {"ok": true}', [])[:80])
+                except Exception as e:
+                    st.error(f"{type(e).__name__}: {str(e)[:300]}")
+            st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
