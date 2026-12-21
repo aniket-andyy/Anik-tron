@@ -1,4 +1,4 @@
-"""ANIK-TRON Streamlit interface: splash, opening screen, Simple mode, Pro mode.  Run: streamlit run ui.py"""
+"""ANIK-TRON Streamlit interface: opening screen, Simple mode, Pro mode.  Run: streamlit run ui.py"""
 from __future__ import annotations
 
 import base64
@@ -64,6 +64,7 @@ PAGES = ["Home", "New Scan", "Extracted", "Arrange", "Approve", "PDF"]
 
 st.markdown("""
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap');
 :root{--g:#00a884;--gd:#008069;--ink:#111b21;--mut:#667781;--bg:#efeae2;--red:#d92d46}
 .stApp{background:var(--bg)}
 .block-container{max-width:720px;padding:3rem .9rem 3rem}
@@ -104,6 +105,27 @@ h1,h2,h3{color:var(--ink)}
 .ldr-hint{font-size:.82rem;color:var(--mut);margin:4px 0 6px}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes breathe{50%{transform:scale(.94);opacity:.8}}
+/* ---------- first-open intro (iPhone "hello" style) ---------- */
+.intro{position:fixed;inset:0;z-index:100000;background:linear-gradient(160deg,#075e54,#00a884 60%,#25d366);
+  display:flex;align-items:center;justify-content:center;animation:introOut .7s ease 5.7s forwards}
+.intro .g{position:absolute;font-family:'Kalam','Segoe Script','Bradley Hand',cursive;font-size:clamp(2.8rem,15vw,4.6rem);
+  font-weight:700;color:#fff;opacity:0;white-space:nowrap;animation:greet .85s ease both}
+.g1{animation-delay:.3s!important}.g2{animation-delay:1.15s!important}.g3{animation-delay:2s!important}.g4{animation-delay:2.85s!important}
+@keyframes greet{0%{opacity:0;clip-path:inset(0 100% 0 0)}12%{opacity:1}60%{opacity:1;clip-path:inset(0 0 0 0)}
+  85%{opacity:1;clip-path:inset(0 0 0 0)}100%{opacity:0;clip-path:inset(0 0 0 0)}}
+.fin{position:absolute;text-align:center;opacity:0;animation:finIn .9s ease 3.8s forwards}
+.fin-logo{width:108px;height:108px;border-radius:50%;border:4px solid #fff;object-fit:cover;background:#fff;
+  box-shadow:0 12px 30px rgba(0,0,0,.3);animation:pop .8s cubic-bezier(.2,1.4,.4,1) 3.8s both}
+.fin-namaste{font-family:'Kalam','Segoe Script',cursive;font-size:clamp(2.6rem,13vw,3.8rem);font-weight:700;color:#fff;
+  margin-top:10px;animation:write 1s ease 4.1s both}
+.fin-sub{font-size:1.1rem;color:#e7fbe4;letter-spacing:.09em;margin-top:4px;animation:fadeUp .8s ease 4.9s both}
+.intro-skip{position:absolute;top:18px;right:20px;color:#fff!important;font-weight:700;font-size:.9rem;opacity:.85;
+  text-decoration:none!important;border:1px solid rgba(255,255,255,.6);border-radius:999px;padding:4px 14px}
+@keyframes finIn{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes write{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes introOut{to{opacity:0;visibility:hidden}}
 /* ---------- landing ---------- */
 .landing{text-align:center;padding:26px 8px 6px}
 .land-logo{width:116px;height:116px;border-radius:50%;border:4px solid #fff;box-shadow:0 8px 22px rgba(11,20,26,.2);object-fit:cover;background:#fff}
@@ -161,11 +183,30 @@ h1,h2,h3{color:var(--ink)}
 
 
 # ----------------------------------------------------------------------------- html helpers
-def img_uri(path: Path | None) -> str:
+@st.cache_data(show_spinner=False)
+def _img_b64(path: str, mtime: float, px: int) -> str:
+    """Shrink a branding image once (any size you upload) and cache it as a small data URI."""
+    from PIL import Image
+    im = Image.open(path)
+    im.thumbnail((px, px))
+    buf = io.BytesIO()
+    if im.mode in ("RGBA", "LA", "P"):
+        im.convert("RGBA").save(buf, "PNG", optimize=True)
+        mime = "image/png"
+    else:
+        im.convert("RGB").save(buf, "JPEG", quality=88)
+        mime = "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def img_uri(path: Path | None, px: int = 320) -> str:
     if not path or not path.exists():
         return ""
-    mime = {".png": "image/png", ".webp": "image/webp"}.get(path.suffix.lower(), "image/jpeg")
-    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()
+    try:
+        return _img_b64(str(path), path.stat().st_mtime, px)
+    except Exception:
+        mime = {".png": "image/png", ".webp": "image/webp"}.get(path.suffix.lower(), "image/jpeg")
+        return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()
 
 
 def header_html() -> str:
@@ -207,37 +248,6 @@ def loader_html(stage: int) -> str:
             f'<div class="ldr-label">{esc(STAGE_LABEL.get(stage, "Working"))}…</div>'
             '<div class="ldr-hint">Please keep this screen open</div>'
             f'{stepper_html(stage)}</div></div>')
-
-
-def splash_html() -> str:
-    """iPhone-style first-open greeting: logo pops, नमस्ते is 'written' left to right, then it fades away."""
-    logo = img_uri(LOGO)
-    img = f'<img class="sp-logo" src="{logo}"/>' if logo else ""
-    return (
-        '<style>'
-        '@import url("https://fonts.googleapis.com/css2?family=Kalam:wght@700&display=swap");'
-        '.sp{position:fixed;inset:0;z-index:100000;background:#efeae2;display:flex;flex-direction:column;'
-        'align-items:center;justify-content:center;pointer-events:none;'
-        'animation:spOut .7s ease 4.3s forwards}'
-        '.sp-logo{width:108px;height:108px;border-radius:50%;border:4px solid #fff;object-fit:cover;background:#fff;'
-        'box-shadow:0 8px 22px rgba(11,20,26,.22);opacity:0;transform:scale(.6);'
-        'animation:spPop .8s cubic-bezier(.2,1.4,.4,1) .2s forwards}'
-        '.sp-hello{font-family:"Kalam","Noto Sans Devanagari",Mukta,sans-serif;font-weight:700;font-size:3.6rem;'
-        'line-height:1.25;margin-top:18px;padding:0 .2em;'
-        'background:linear-gradient(90deg,#ff5f6d,#ffa63d,#25d366,#00a884,#2f80ed);'
-        '-webkit-background-clip:text;background-clip:text;color:transparent;'
-        'clip-path:inset(0 100% 0 0);animation:spWrite 1.8s cubic-bezier(.6,0,.3,1) 1s forwards}'
-        '.sp-sub{margin-top:6px;font-size:1.05rem;font-weight:700;letter-spacing:.06em;color:#075e54;'
-        'opacity:0;transform:translateY(10px);animation:spUp .7s ease 2.9s forwards}'
-        '@keyframes spPop{to{opacity:1;transform:scale(1)}}'
-        '@keyframes spWrite{to{clip-path:inset(0 0 0 0)}}'
-        '@keyframes spUp{to{opacity:1;transform:none}}'
-        '@keyframes spOut{to{opacity:0;visibility:hidden}}'
-        '@media (prefers-reduced-motion:reduce){.sp-hello{animation-duration:.01s}.sp-logo{animation-duration:.01s}}'
-        '</style>'
-        f'<div class="sp">{img}<div class="sp-hello">नमस्ते !!!</div>'
-        '<div class="sp-sub">teacher of SN CBSE</div></div>'
-    )
 
 
 def stage_of(stt: dict | None) -> tuple[int, bool]:
@@ -464,11 +474,24 @@ def subject_choices() -> tuple[list[str], dict]:
 
 
 # ----------------------------------------------------------------------------- landing
+def intro_html() -> str:
+    logo = img_uri(LOGO)
+    img = f'<img class="fin-logo" src="{logo}"/>' if logo else ""
+    return ('<div class="intro"><a class="intro-skip" href="?intro=0" target="_self">Skip</a>'
+            '<div class="g g1">नमस्ते</div><div class="g g2">Hello</div><div class="g g3">வணக்கம்</div>'
+            '<div class="g g4">নমস্কার</div>'
+            f'<div class="fin">{img}<div class="fin-namaste">नमस्ते !!!</div>'
+            '<div class="fin-sub">Teacher of SN CBSE</div></div></div>')
+
+
 def landing() -> None:
+    if not st.session_state.get("intro_shown") and st.query_params.get("intro") != "0":
+        st.markdown(intro_html(), unsafe_allow_html=True)  # plays once per visit, then fades out by itself
+    st.session_state["intro_shown"] = True
     logo = img_uri(LOGO)
     img = f'<img class="land-logo" src="{logo}"/>' if logo else ""
     st.markdown(f'<div class="landing">{img}<div class="namaste">नमस्ते !!!</div>'
-                f'<div class="land-school">SN CBSE SCHOOL</div><div class="land-sub">Birpur · Supaul · Bihar</div></div>',
+                f'<div class="land-school">Teacher of SN CBSE</div><div class="land-sub">Birpur · Supaul · Bihar</div></div>',
                 unsafe_allow_html=True)
     detail_input("land", "teacher", placeholder="Enter teacher name…")
     st.markdown('<div class="pick-title">How do you want to work?</div>', unsafe_allow_html=True)
@@ -936,11 +959,6 @@ if "mode" not in st.session_state:
 MODE = st.session_state.get("mode")
 STT = load_status() if MODE else None
 
-# first-open splash: plays once per visit, only on the opening screen
-if MODE not in ("simple", "pro") and not st.session_state.get("splash_shown"):
-    st.session_state["splash_shown"] = True
-    st.markdown(splash_html(), unsafe_allow_html=True)
-
 st.markdown(header_html(), unsafe_allow_html=True)
 
 if MODE not in ("simple", "pro"):
@@ -977,4 +995,3 @@ else:
                 except Exception as e:
                     st.error(f"{type(e).__name__}: {str(e)[:300]}")
             st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
- 
