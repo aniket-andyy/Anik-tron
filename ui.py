@@ -26,22 +26,15 @@ except Exception:
 import main as backend
 import paper
 
-APP_DIR = Path(__file__).resolve().parent
-BRAND_DIR = APP_DIR / "branding"
-# Look in branding/ first, then directly next to ui.py, then the working directory
-SEARCH_DIRS = [BRAND_DIR, APP_DIR, Path.cwd()]
+BRAND_DIR = Path(__file__).resolve().parent / "branding"
 esc = _html.escape
 
 
 def find_brand(*stems: str) -> Path | None:
-    """Find an image by name (any of .png/.jpg/.jpeg/.webp, any letter case) in branding/ or the app folder."""
-    exts = {".png", ".jpg", ".jpeg", ".webp"}
-    wanted = {s.lower() for s in stems}
-    for d in SEARCH_DIRS:
-        if not d.is_dir():
-            continue
-        for p in sorted(d.iterdir()):
-            if p.is_file() and p.suffix.lower() in exts and p.stem.lower() in wanted:
+    for stem in stems:
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            p = BRAND_DIR / (stem + ext)
+            if p.exists():
                 return p
     return None
 
@@ -1002,3 +995,4 @@ else:
                 except Exception as e:
                     st.error(f"{type(e).__name__}: {str(e)[:300]}")
             st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
+ 
