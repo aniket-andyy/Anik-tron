@@ -26,29 +26,23 @@ except Exception:
 import main as backend
 import paper
 
-BASE_DIR = Path(__file__).resolve().parent
-BRAND_DIR = BASE_DIR / "branding"
+APP_DIR = Path(__file__).resolve().parent
+BRAND_DIR = APP_DIR / "branding"
+# Look in branding/ first, then directly next to ui.py, then the working directory
+SEARCH_DIRS = [BRAND_DIR, APP_DIR, Path.cwd()]
 esc = _html.escape
 
 
 def find_brand(*stems: str) -> Path | None:
-    """Look for branding assets in branding/ first, then directly in the app root (case-insensitive)."""
-    wanted_stems = {s.lower() for s in stems}
-    wanted_exts = {".png", ".jpg", ".jpeg", ".webp"}
-    for folder in (BRAND_DIR, BASE_DIR):
-        if not folder.exists():
+    """Find an image by name (any of .png/.jpg/.jpeg/.webp, any letter case) in branding/ or the app folder."""
+    exts = {".png", ".jpg", ".jpeg", ".webp"}
+    wanted = {s.lower() for s in stems}
+    for d in SEARCH_DIRS:
+        if not d.is_dir():
             continue
-        for stem in stems:
-            for ext in (".png", ".jpg", ".jpeg", ".webp"):
-                p = folder / (stem + ext)
-                if p.is_file():
-                    return p
-        try:
-            for p in folder.iterdir():
-                if p.is_file() and p.suffix.lower() in wanted_exts and p.stem.lower() in wanted_stems:
-                    return p
-        except OSError:
-            pass
+        for p in sorted(d.iterdir()):
+            if p.is_file() and p.suffix.lower() in exts and p.stem.lower() in wanted:
+                return p
     return None
 
 
@@ -58,8 +52,7 @@ PROFILE = paper.load_profile()
 
 try:
     from PIL import Image as _PILImage
-    with _PILImage.open(LOGO) as _im:
-        _icon = _im.copy() if LOGO else "🟩"
+    _icon = _PILImage.open(LOGO) if LOGO else "🟩"
 except Exception:
     _icon = "🟩"
 st.set_page_config(page_title="ANIK-TRON · SN CBSE Birpur", page_icon=_icon, layout="centered",
@@ -197,52 +190,34 @@ h1,h2,h3{color:var(--ink)}
 
 
 # ----------------------------------------------------------------------------- html helpers
-LOGO_ERR = ""
-DEV_ERR = ""
-
-
 @st.cache_data(show_spinner=False)
-def _img_b64(path: str, mtime: float, px: int) -> tuple[str, str]:
-    """Shrink a branding image once and return (data_uri, error_if_any)."""
-    from PIL import Image, ImageOps
-    try:
-        with Image.open(path) as im:
-            im = ImageOps.exif_transpose(im)
-            im.thumbnail((px, px))
-            buf = io.BytesIO()
-            if im.mode in ("RGBA", "LA", "P"):
-                im.convert("RGBA").save(buf, "PNG", optimize=True)
-                mime = "image/png"
-            else:
-                im.convert("RGB").save(buf, "JPEG", quality=88)
-                mime = "image/jpeg"
-        return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode(), ""
-    except Exception as e:
-        return "", f"{type(e).__name__}: {e}"
+def _img_b64(path: str, mtime: float, px: int) -> str:
+    """Shrink a branding image once (any size you upload) and cache it as a small data URI."""
+    from PIL import Image
+    im = Image.open(path)
+    im.thumbnail((px, px))
+    buf = io.BytesIO()
+    if im.mode in ("RGBA", "LA", "P"):
+        im.convert("RGBA").save(buf, "PNG", optimize=True)
+        mime = "image/png"
+    else:
+        im.convert("RGB").save(buf, "JPEG", quality=88)
+        mime = "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def img_uri(path: Path | None, px: int = 320, kind: str = "logo") -> str:
-    global LOGO_ERR, DEV_ERR
+def img_uri(path: Path | None, px: int = 320) -> str:
     if not path or not path.exists():
         return ""
-    uri, err = _img_b64(str(path), path.stat().st_mtime, px)
-    if uri:
-        return uri
-    if kind == "logo":
-        LOGO_ERR = err
-    else:
-        DEV_ERR = err
     try:
-        mime = {".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(
-            path.suffix.lower(), "image/png"
-        )
-        return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()
+        return _img_b64(str(path), path.stat().st_mtime, px)
     except Exception:
-        return ""
+        mime = {".png": "image/png", ".webp": "image/webp"}.get(path.suffix.lower(), "image/jpeg")
+        return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()
 
 
 def header_html() -> str:
-    logo = img_uri(LOGO, kind="logo")
+    logo = img_uri(LOGO)
     img = f'<img class="wa-logo" src="{logo}"/>' if logo else ""
     lines = "<br>".join(esc(x.strip()) for x in str(PROFILE.get("address_lines", "")).split("\n") if x.strip())
     name = esc(PROFILE.get("school_name", "S.N. CBSE School Birpur"))
@@ -250,7 +225,7 @@ def header_html() -> str:
 
 
 def dev_card_html(small: bool = False) -> str:
-    av = img_uri(DEV_IMG, kind="dev")
+    av = img_uri(DEV_IMG)
     img = f'<img class="dev-av" src="{av}"/>' if av else ""
     return (f'<div class="dev{" sm" if small else ""}">{img}<div><div class="dev-label">Developer</div>'
             f'<div class="dev-name">ANIKET SHARMA</div>'
@@ -507,7 +482,7 @@ def subject_choices() -> tuple[list[str], dict]:
 
 # ----------------------------------------------------------------------------- landing
 def intro_html() -> str:
-    logo = img_uri(LOGO, kind="logo")
+    logo = img_uri(LOGO)
     img = f'<img class="fin-logo" src="{logo}"/>' if logo else ""
     return ('<div class="intro"><a class="intro-skip" href="?intro=0" target="_self">Skip</a>'
             '<div class="g g1">नमस्ते</div><div class="g g2">Hello</div><div class="g g3">வணக்கம்</div>'
@@ -520,7 +495,7 @@ def landing() -> None:
     if not st.session_state.get("intro_shown") and st.query_params.get("intro") != "0":
         st.markdown(intro_html(), unsafe_allow_html=True)  # plays once per visit, then fades out by itself
     st.session_state["intro_shown"] = True
-    logo = img_uri(LOGO, kind="logo")
+    logo = img_uri(LOGO)
     img = f'<img class="land-logo" src="{logo}"/>' if logo else ""
     st.markdown(f'<div class="landing">{img}<div class="namaste">नमस्ते !!!</div>'
                 f'<div class="land-school">Teacher of SN CBSE</div><div class="land-sub">Birpur · Supaul · Bihar</div></div>',
@@ -1005,12 +980,6 @@ else:
     with st.expander("⚙️ Settings and diagnostics"):
         if current_job():
             st.caption(f"Job `{current_job()}`")
-        st.caption(f"Logo resolved: `{LOGO}`" if LOGO else "Logo resolved: *none* (put `school_logo.png` in root or `branding/`)")
-        if LOGO_ERR:
-            st.error(f"Logo image error: {LOGO_ERR}")
-        st.caption(f"Developer photo resolved: `{DEV_IMG}`" if DEV_IMG else "Developer photo: *none* (put `developer.png` in root or `branding/`)")
-        if DEV_ERR:
-            st.error(f"Developer image error: {DEV_ERR}")
         st.caption(f"Model: `{backend.default_model()}`")
         st.caption("Gemini key: " + ("set" if os.getenv("GOOGLE_API_KEY") else "MISSING")
                    + " · Groq (Qwen) key: " + ("set" if os.getenv("GROQ_API_KEY") else "not set")
@@ -1033,4 +1002,3 @@ else:
                 except Exception as e:
                     st.error(f"{type(e).__name__}: {str(e)[:300]}")
             st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
- 
