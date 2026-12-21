@@ -472,6 +472,31 @@ def page_arrangement() -> None:
         for t in paper.SECTION_ORDER[:-1]:
             titles[t] = st.text_input(f"Section title: {t}", cfg.get("section_titles", {}).get(t, ""), key=f"st_{t}")
         c["section_titles"] = {k: x for k, x in titles.items() if x}
+        st.markdown("**School design details**")
+        d1, d2 = st.columns(2)
+        c["section"] = d1.text_input("Section (A / B / C)", cfg.get("section", ""))
+        c["teacher"] = d2.text_input("Teacher", cfg.get("teacher", ""))
+        c["contact"] = d1.text_input("Contact email", cfg.get("contact", ""))
+        c["layout"] = d2.selectbox("PDF design", ["school", "flat"], index=["school", "flat"].index(cfg.get("layout", "school")),
+                                   format_func={"school": "School design", "flat": "Plain"}.get)
+        c["address_lines"] = st.text_area("Address lines under school name", cfg.get("address_lines", ""))
+        c["footer_quote"] = d1.text_input("Footer quote", cfg.get("footer_quote", ""))
+        c["footer_author"] = d2.text_input("Footer signature", cfg.get("footer_author", ""))
+        st.markdown("**Sections: internal choice and instruction**")
+        attempt, instr = {}, {}
+        for sec in v["arranged_paper"]["sections"]:
+            t = sec["type"]
+            e1, e2 = st.columns([1, 2])
+            n = e1.number_input(f"{sec['letter']}: attempt any", 0, 30, int(sec.get("attempt") or 0), key=f"at_{t}",
+                                help="0 = answer all. Marks become N × marks each.")
+            if n:
+                attempt[t] = int(n)
+            ins = e2.text_input(f"{sec['letter']}: instruction (empty = automatic)",
+                                (cfg.get("section_instructions") or {}).get(t, ""), key=f"in_{t}",
+                                placeholder=sec.get("instruction", ""))
+            if ins.strip():
+                instr[t] = ins.strip()
+        c["section_attempt"], c["section_instructions"] = attempt, instr
     for w in v["arranged_paper"].get("warnings", []):
         st.warning(w)
     st.subheader("Questions: order, marks, type")
