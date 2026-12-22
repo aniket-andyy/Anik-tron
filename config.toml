@@ -1,0 +1,8 @@
+# Only the accent colour is fixed: light/dark follows the phone's setting.
+[theme]
+primaryColor = "#00a884"
+font = "sans serif"
+
+[server]
+maxUploadSize = 50
+ 
