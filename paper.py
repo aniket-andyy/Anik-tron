@@ -45,7 +45,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 PROFILE_PATH = ROOT / "branding" / "school_profile.json"
 def _logo_path() -> Path | None:
-    for n in ("school_logo.png", "school_logo.jpg"):
+    for n in ("school_logo.png", "school_logo.jpg", "school_logo.jpeg", "school_logo.webp", "logo.png"):
         if (ROOT / "branding" / n).exists():
             return ROOT / "branding" / n
     return None
@@ -54,13 +54,20 @@ def _logo_path() -> Path | None:
 LOGO_PATH = _logo_path()
 
 
+DEFAULT_PROFILE = {
+    "school_name": "S.N. CBSE School Birpur",
+    "address_lines": "Supaul, Bihar - 854340\nMob: +91 94706 64272  |  Email: sncbseschool@gmail.com\n"
+                     "Website: https://www.sncbseschoolbirpur.com",
+}
+
+
 def load_profile() -> dict:
-    """School details (address, teacher, quote...) from branding/school_profile.json, editable without code."""
+    """School details: built-in defaults, overridden by branding/school_profile.json (editable without code)."""
     import json
     try:
-        return json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+        return {**DEFAULT_PROFILE, **json.loads(PROFILE_PATH.read_text(encoding="utf-8"))}
     except Exception:
-        return {}
+        return dict(DEFAULT_PROFILE)
 
 
 def fmt_frac(m: Any) -> str:
@@ -509,6 +516,7 @@ def _match_rows(questions: list[dict]) -> list[tuple[str, str]] | None:
 
 def _build_pdf_school(paper: dict, out_path: str | Path, highlight: bool = False) -> dict:
     """School design: logo header, navy title bar, info box, lettered section bars, footer quote, page border."""
+    LOGO_PATH = _logo_path()  # looked up now, so a logo uploaded later is picked up without a restart
     fonts = register_fonts()
     cfg = paper["config"]
     out_path = Path(out_path)
