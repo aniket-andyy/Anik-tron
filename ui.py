@@ -36,6 +36,10 @@ def find_brand(*stems: str) -> Path | None:
             p = BRAND_DIR / (stem + ext)
             if p.exists():
                 return p
+    if any(s.endswith("logo") for s in stems):  # e.g. "school_logo (1).png"
+        for f in sorted(BRAND_DIR.glob("*logo*")):
+            if f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                return f
     return None
 
 
