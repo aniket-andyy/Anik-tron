@@ -48,6 +48,9 @@ def _logo_path() -> Path | None:
     for n in ("school_logo.png", "school_logo.jpg", "school_logo.jpeg", "school_logo.webp", "logo.png"):
         if (ROOT / "branding" / n).exists():
             return ROOT / "branding" / n
+    for f in sorted((ROOT / "branding").glob("*logo*")):  # e.g. "school_logo (1).png"
+        if f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            return f
     return None
 
 
@@ -342,8 +345,29 @@ def register_fonts() -> dict:
 _DEVA = re.compile(r"[\u0900-\u097F\u200c\u200d]+")
 
 
+_SUP = str.maketrans("0123456789+-n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ")
+_TEX_WORDS = {r"\times": "×", r"\div": "÷", r"\angle": "∠", r"\triangle": "Δ", r"\pi": "π", r"\leq": "≤",
+              r"\geq": "≥", r"\le": "≤", r"\ge": "≥", r"\neq": "≠", r"\cdot": "·", r"\%": "%", r"\circ": "°",
+              r"\theta": "θ", r"\alpha": "α", r"\beta": "β", r"\therefore": "∴", r"\pm": "±", r"\infty": "∞"}
+
+
+def tex_to_text(t: str) -> str:
+    """Make simple LaTeX from handwriting extraction printable (no change to the stored data)."""
+    if not t or ("\\" not in t and "$" not in t and "^" not in t):
+        return t
+    t = re.sub(r"\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"\1/\2", t)
+    t = re.sub(r"\\sqrt\s*\{([^{}]*)\}", r"√(\1)", t)
+    for k in sorted(_TEX_WORDS, key=len, reverse=True):
+        t = t.replace(k, _TEX_WORDS[k])
+    t = re.sub(r"\^\{([0-9+\-n]+)\}", lambda m: m.group(1).translate(_SUP), t)
+    t = re.sub(r"\^([0-9n])", lambda m: m.group(1).translate(_SUP), t)
+    t = re.sub(r"\^\{°\}", "°", t)
+    t = t.replace("$", "")
+    return re.sub(r"\\(left|right|,|;|!)", "", t).replace("{", "").replace("}", "")
+
+
 def markup(text: str, fonts: dict) -> str:
-    t = escape(text or "").replace("\t", "    ")
+    t = escape(tex_to_text(text or "")).replace("\t", "    ")
     t = "\n".join(re.sub(r"^( +)", lambda m: "&nbsp;" * len(m.group(1)), ln) for ln in t.split("\n"))
     t = t.replace("\n", "<br/>")
     if fonts.get("deva"):
@@ -567,22 +591,24 @@ def _build_pdf_school(paper: dict, out_path: str | Path, highlight: bool = False
         why = "; ".join(i["message"] for i in qi)
         return f'<font color="{col}">{body}</font> <font color="{col}" size="8">[CHECK: {escape(why)}]</font>'
 
-    # ---- header: logo + school name + address
-    head_cell = []
-    if cfg.get("school_name"):
-        head_cell.append(Paragraph(mk(cfg["school_name"]), st["school"]))
-    for ln in str(cfg.get("address_lines") or "").split("\n"):
+    # ---- header: logo + school name + address (always printed; falls back to the built-in school details)
+    school = str(cfg.get("school_name") or DEFAULT_PROFILE["school_name"])
+    addr = str(cfg.get("address_lines") or DEFAULT_PROFILE["address_lines"])
+    head_cell = [Paragraph(mk(school), st["school"])]
+    for ln in addr.split("\n"):
         if ln.strip():
             head_cell.append(Paragraph(mk(ln.strip()), st["addr"]))
     logo = None
     if cfg.get("show_logo", True) and LOGO_PATH:
-        logo = RLImage(str(LOGO_PATH), width=24 * mm, height=24 * mm)
-    if head_cell:
-        ht = Table([[logo or "", head_cell, ""]], colWidths=[28 * mm, avail - 56 * mm, 28 * mm])
-        ht.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                                ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
-                                ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
-        story += [ht, Spacer(1, 3 * mm)]
+        try:
+            logo = RLImage(str(LOGO_PATH), width=24 * mm, height=24 * mm)
+        except Exception:
+            missing.append(str(LOGO_PATH))
+    ht = Table([[logo or "", head_cell, ""]], colWidths=[28 * mm, avail - 56 * mm, 28 * mm])
+    ht.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                            ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    story += [ht, Spacer(1, 3 * mm)]
 
     # ---- navy title bar
     title = " • ".join(x for x in [str(cfg.get("exam_name") or "").upper(), str(cfg.get("subject") or "").upper()] if x)
@@ -724,7 +750,7 @@ def _build_pdf_school(paper: dict, out_path: str | Path, highlight: bool = False
             canvas.drawImage(str(LOGO_PATH), LM, y, width=12 * mm, height=12 * mm, mask="auto")
         canvas.setFillColor(NAVY)
         canvas.setFont(B, 13)
-        canvas.drawString(LM + 15 * mm, y + 4 * mm, str(cfg.get("school_name") or ""))
+        canvas.drawString(LM + 15 * mm, y + 4 * mm, school)
         canvas.setStrokeColor(BOXLINE)
         canvas.setLineWidth(0.8)
         canvas.line(LM, y - 2 * mm, W - RM, y - 2 * mm)
