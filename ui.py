@@ -62,29 +62,34 @@ STAGE_LABEL = {0: "Getting your files", 1: "Reading your question paper", 2: "Ar
                3: "Building the preview", 4: "Making your PDF", 5: "Making your PDF"}
 PAGES = ["Home", "New Scan", "Extracted", "Arrange", "Approve", "PDF"]
 
-st.markdown("""
+CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap');
-:root{--g:#00a884;--gd:#008069;--ink:#111b21;--mut:#667781;--bg:#efeae2;--red:#d92d46}
+:root{--g:#00a884;--gd:#008069;--bg:#efeae2;--card:#ffffff;--ink:#111b21;--mut:#667781;--line:#d1d7db;
+  --pill:#d9fdd3;--pill-ink:#075e54;--pill-line:#b7e8b0;--ring:#d9fdd3;--overlay:rgba(239,234,226,.96);
+  --red:#d92d46;--red-bg:#fff4f4;--red-line:#f3b6bd;--red-ink:#a3152c;--warn-ink:#9a5b00;
+  --ok-bg:#e7f8ee;--ok-line:#b7e8c6;--ok-ink:#0a5a3a;--shadow:rgba(11,20,26,.16)}
 .stApp{background:var(--bg)}
 .block-container{max-width:720px;padding:3rem .9rem 3rem}
 header[data-testid="stHeader"]{background:transparent}
 html,body,[class*="css"]{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-h1,h2,h3{color:var(--ink)}
+h1,h2,h3,h4{color:var(--ink)}
 /* ---------- header ---------- */
-.wa-header{background:linear-gradient(135deg,#008069,#00a884);color:#fff;border-radius:20px;padding:16px 16px;
-  display:flex;gap:14px;align-items:center;box-shadow:0 6px 18px rgba(0,128,105,.28)}
-.wa-logo{width:68px;height:68px;border-radius:50%;object-fit:cover;border:3px solid #fff;background:#fff;flex:none}
-.wa-title{font-size:1.4rem;font-weight:800;line-height:1.15;color:#fff}
-.wa-addr{font-size:.74rem;color:#e7fbe4;margin-top:4px;line-height:1.35}
-.wa-addr b{color:#fff}
+.wa-header{position:relative;overflow:hidden;background:linear-gradient(135deg,#006b58,#00a884);color:#fff;border-radius:22px;
+  padding:18px 16px;margin-bottom:16px;display:flex;gap:14px;align-items:center;box-shadow:0 8px 22px rgba(0,128,105,.32)}
+.wa-header::after{content:"";position:absolute;right:-34px;top:-34px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.08)}
+.wa-logo{width:72px;height:72px;border-radius:50%;object-fit:cover;border:3px solid #fff;background:#fff;flex:none;position:relative;z-index:1}
+.wa-head-text{position:relative;z-index:1}
+.wa-title{font-size:clamp(1.3rem,5.8vw,1.85rem);font-weight:900;line-height:1.1;letter-spacing:.01em;color:#fff;
+  text-shadow:0 2px 8px rgba(0,0,0,.3)}
+.wa-addr{font-size:.76rem;color:#eafff0;margin-top:6px;line-height:1.4}
 /* ---------- stepper ---------- */
-.stepper{position:relative;display:flex;margin:14px 0 10px;background:#fff;border-radius:18px;padding:14px 4px 10px;
-  box-shadow:0 1px 3px rgba(11,20,26,.16)}
-.track{position:absolute;top:28px;left:10%;right:10%;height:4px;background:#d1d7db;border-radius:4px}
+.stepper{position:relative;display:flex;margin:14px 0 12px;background:var(--card);border-radius:18px;padding:14px 4px 10px;
+  box-shadow:0 1px 3px var(--shadow)}
+.track{position:absolute;top:28px;left:10%;right:10%;height:4px;background:var(--line);border-radius:4px}
 .fill{height:100%;background:var(--g);border-radius:4px;transition:width .6s ease}
 .stp{flex:1;text-align:center;position:relative;z-index:1}
-.dot{width:32px;height:32px;line-height:32px;border-radius:50%;margin:0 auto;font-weight:700;font-size:.85rem;background:#d1d7db;color:#fff}
+.dot{width:32px;height:32px;line-height:32px;border-radius:50%;margin:0 auto;font-weight:700;font-size:.85rem;background:var(--line);color:#fff}
 .stp.done .dot{background:var(--g)}
 .stp.now .dot{background:var(--g);box-shadow:0 0 0 5px rgba(0,168,132,.25);animation:pulse 1.4s infinite}
 .stp.fail .dot{background:var(--red);box-shadow:0 0 0 5px rgba(217,45,70,.2)}
@@ -92,20 +97,20 @@ h1,h2,h3{color:var(--ink)}
 .stp.now .lbl,.stp.fail .lbl{color:var(--ink);font-weight:700}
 @keyframes pulse{50%{box-shadow:0 0 0 9px rgba(0,168,132,.08)}}
 /* ---------- round loader ---------- */
-.ldr-overlay{position:fixed;inset:0;z-index:99999;background:rgba(239,234,226,.95);display:flex;align-items:center;
-  justify-content:center;backdrop-filter:blur(3px)}
+.ldr-overlay{position:fixed;inset:0;z-index:99999;background:var(--overlay);display:flex;align-items:center;
+  justify-content:center;backdrop-filter:blur(4px)}
 .ldr-card{width:min(92vw,420px);text-align:center}
 .ldr{position:relative;width:176px;height:176px;margin:0 auto 20px}
 .ldr-track,.ldr-ring{position:absolute;inset:0;border-radius:50%}
-.ldr-track{border:13px solid #d9fdd3}
+.ldr-track{border:13px solid var(--ring)}
 .ldr-ring{border:13px solid transparent;border-top-color:#00a884;border-right-color:#25d366;animation:spin 1s linear infinite}
 .ldr-core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  font-weight:900;letter-spacing:.14em;color:#008069;font-size:1.3rem;line-height:1.2;animation:breathe 2s ease-in-out infinite}
+  font-weight:900;letter-spacing:.14em;color:var(--g);font-size:1.3rem;line-height:1.2;animation:breathe 2s ease-in-out infinite}
 .ldr-label{font-size:1.15rem;font-weight:800;color:var(--ink)}
 .ldr-hint{font-size:.82rem;color:var(--mut);margin:4px 0 6px}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes breathe{50%{transform:scale(.94);opacity:.8}}
-/* ---------- first-open intro (iPhone "hello" style) ---------- */
+/* ---------- first-open intro ---------- */
 .intro{position:fixed;inset:0;z-index:100000;background:linear-gradient(160deg,#075e54,#00a884 60%,#25d366);
   display:flex;align-items:center;justify-content:center;animation:introOut .7s ease 5.7s forwards}
 .intro .g{position:absolute;font-family:'Kalam','Segoe Script','Bradley Hand',cursive;font-size:clamp(2.8rem,15vw,4.6rem);
@@ -128,58 +133,94 @@ h1,h2,h3{color:var(--ink)}
 @keyframes introOut{to{opacity:0;visibility:hidden}}
 /* ---------- landing ---------- */
 .landing{text-align:center;padding:26px 8px 6px}
-.land-logo{width:116px;height:116px;border-radius:50%;border:4px solid #fff;box-shadow:0 8px 22px rgba(11,20,26,.2);object-fit:cover;background:#fff}
-.namaste{font-size:2.4rem;font-weight:900;color:var(--gd);margin-top:12px;line-height:1.1}
+.land-logo{width:116px;height:116px;border-radius:50%;border:4px solid #fff;box-shadow:0 8px 22px var(--shadow);object-fit:cover;background:#fff}
+.namaste{font-size:2.4rem;font-weight:900;color:var(--g);margin-top:12px;line-height:1.1}
 .land-school{font-size:1.5rem;font-weight:800;letter-spacing:.07em;color:var(--ink);margin-top:4px}
 .land-sub{color:var(--mut);font-size:.88rem;margin-top:2px}
 .pick-title{font-weight:800;font-size:1.05rem;margin:18px 2px 4px;color:var(--ink)}
-.pick{background:#fff;border-radius:18px;padding:14px 16px;margin:8px 0 6px;box-shadow:0 1px 3px rgba(11,20,26,.16);border-left:6px solid var(--g)}
-.pick.pro{border-left-color:#075e54}
+.pick{background:var(--card);border-radius:18px;padding:14px 16px;margin:8px 0 6px;box-shadow:0 1px 3px var(--shadow);border-left:6px solid var(--g)}
+.pick.pro{border-left-color:#25d366}
 .pick h4{margin:0;font-size:1.15rem;color:var(--ink)}
 .pick p{margin:4px 0 0;color:var(--mut);font-size:.9rem}
 /* ---------- cards ---------- */
-.hero{background:#fff;border-radius:6px 18px 18px 18px;padding:18px 20px;margin:8px 0;box-shadow:0 1px 3px rgba(11,20,26,.16)}
+.hero{background:var(--card);border-radius:6px 18px 18px 18px;padding:18px 20px;margin:8px 0;box-shadow:0 1px 3px var(--shadow)}
 .wordmark{font-size:2.2rem;font-weight:900;letter-spacing:.08em;line-height:1;
-  background:linear-gradient(90deg,#008069,#25d366);-webkit-background-clip:text;background-clip:text;color:transparent}
+  background:linear-gradient(90deg,#00a884,#25d366);-webkit-background-clip:text;background-clip:text;color:transparent}
 .tagline{color:var(--mut);margin-top:6px;font-size:.95rem}
 .page-title{font-size:1.35rem;font-weight:800;margin:6px 0 2px;color:var(--ink)}
-.dev{display:flex;gap:16px;align-items:center;background:#fff;border-radius:18px;padding:16px 18px;margin:10px 0;
-  box-shadow:0 1px 3px rgba(11,20,26,.16)}
+.dev{display:flex;gap:16px;align-items:center;background:var(--card);border-radius:18px;padding:16px 18px;margin:10px 0;
+  box-shadow:0 1px 3px var(--shadow)}
 .dev-av{width:84px;height:84px;border-radius:50%;object-fit:cover;flex:none;padding:3px;background:linear-gradient(135deg,#25d366,#008069)}
 .dev-label{font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;color:var(--mut);font-weight:700}
 .dev-name{font-size:1.5rem;font-weight:900;color:var(--ink);line-height:1.1;margin:2px 0 8px}
-.pill{display:inline-block;padding:6px 15px;margin:0 6px 4px 0;border-radius:999px;background:#d9fdd3;color:#075e54!important;
-  font-weight:700;font-size:.82rem;text-decoration:none!important;border:1px solid #b7e8b0}
+.pill{display:inline-block;padding:6px 15px;margin:0 6px 4px 0;border-radius:999px;background:var(--pill);color:var(--pill-ink)!important;
+  font-weight:700;font-size:.82rem;text-decoration:none!important;border:1px solid var(--pill-line)}
 .pill:hover{background:#25d366;color:#fff!important}
 .dev.sm .dev-av{width:52px;height:52px}.dev.sm .dev-name{font-size:1.1rem;margin-bottom:4px}
 .thumbs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-.thumbs img{width:78px;height:98px;object-fit:cover;border-radius:10px;border:2px solid #fff;box-shadow:0 1px 3px rgba(11,20,26,.25)}
+.thumbs img{width:78px;height:98px;object-fit:cover;border-radius:10px;border:2px solid var(--card);box-shadow:0 1px 3px var(--shadow)}
 /* ---------- problems ---------- */
-.issues{background:#fff4f4;border:1px solid #f3b6bd;border-left:7px solid var(--red);border-radius:14px;padding:12px 14px;margin:10px 0}
-.issues-t{font-weight:800;color:#a3152c;font-size:1rem}
+.issues{background:var(--red-bg);border:1px solid var(--red-line);border-left:7px solid var(--red);border-radius:14px;padding:12px 14px;margin:10px 0}
+.issues-t{font-weight:800;color:var(--red-ink);font-size:1rem}
 .issues ul{margin:6px 0 0;padding-left:1.1rem}
 .issues li{font-size:.9rem;margin:3px 0}
-.issues li.error{color:#a3152c}.issues li.warn{color:#9a5b00}
-.ok-banner{background:#e7f8ee;border:1px solid #b7e8c6;border-left:7px solid var(--g);border-radius:14px;padding:11px 14px;margin:10px 0;color:#0a5a3a;font-weight:700}
-.sec-card{border-radius:12px;padding:9px 12px;margin:6px 0;background:#fff;border-left:7px solid var(--g);box-shadow:0 1px 2px rgba(11,20,26,.12)}
-.sec-card.bad{border-left-color:var(--red);background:#fff4f4}
-.sec-card b{color:var(--ink)}.sec-card .why{color:#a3152c;font-size:.85rem;margin-top:2px}
-/* ---------- widgets (phone friendly) ---------- */
-.stButton>button,.stDownloadButton>button{min-height:3rem;border-radius:14px;font-weight:700;font-size:1rem}
-.stButton>button[kind="primary"],.stDownloadButton>button[kind="primary"]{background:var(--g);border:0;color:#fff;box-shadow:0 4px 12px rgba(0,168,132,.3)}
+.issues li.error{color:var(--red-ink)}.issues li.warn{color:var(--warn-ink)}
+.ok-banner{background:var(--ok-bg);border:1px solid var(--ok-line);border-left:7px solid var(--g);border-radius:14px;padding:11px 14px;margin:10px 0;color:var(--ok-ink);font-weight:700}
+.sec-card{border-radius:12px;padding:9px 12px;margin:6px 0;background:var(--card);border-left:7px solid var(--g);box-shadow:0 1px 2px var(--shadow);color:var(--ink)}
+.sec-card.bad{border-left-color:var(--red);background:var(--red-bg)}
+.sec-card b{color:var(--ink)}.sec-card .why{color:var(--red-ink);font-size:.85rem;margin-top:2px}
+.sec-card .f{color:var(--mut)}
+/* ---------- premium buttons ---------- */
+.stButton>button,.stDownloadButton>button,.stLinkButton>a{
+  min-height:3.1rem;border-radius:16px;font-weight:800;font-size:1rem;letter-spacing:.01em;
+  transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease,background .15s ease}
+button[data-testid="stBaseButton-primary"],.stButton>button[kind="primary"],.stDownloadButton>button[kind="primary"]{
+  background:linear-gradient(135deg,#00a884 0%,#14c58f 100%)!important;border:0!important;color:#fff!important;
+  box-shadow:0 8px 20px rgba(0,168,132,.38),inset 0 1px 0 rgba(255,255,255,.28)}
+button[data-testid="stBaseButton-primary"]:hover,.stButton>button[kind="primary"]:hover{
+  transform:translateY(-2px);box-shadow:0 12px 26px rgba(0,168,132,.46),inset 0 1px 0 rgba(255,255,255,.28)}
+button[data-testid="stBaseButton-secondary"],.stButton>button[kind="secondary"],.stDownloadButton>button[kind="secondary"]{
+  background:var(--card)!important;color:var(--ink)!important;border:1.6px solid var(--line)!important;box-shadow:0 2px 8px var(--shadow)}
+button[data-testid="stBaseButton-secondary"]:hover,.stButton>button[kind="secondary"]:hover{
+  border-color:var(--g)!important;color:var(--g)!important;transform:translateY(-1px)}
+.stButton>button:active,.stDownloadButton>button:active{transform:scale(.98)}
+.stButton>button:disabled{opacity:.45;box-shadow:none}
+.st-key-chg_mode button{min-height:2.4rem;font-size:.85rem;border-radius:999px;padding:0 16px}
+.st-key-chg_mode{margin-bottom:6px}
+/* ---------- other widgets ---------- */
 .stTextInput input,.stTextArea textarea,.stNumberInput input{border-radius:12px;font-size:1rem}
-[data-testid="stMetric"]{background:#fff;border-radius:14px;padding:10px 14px;box-shadow:0 1px 3px rgba(11,20,26,.16)}
-[data-testid="stExpander"]{background:#fff;border:0;border-radius:14px;box-shadow:0 1px 3px rgba(11,20,26,.16)}
-[data-testid="stFileUploaderDropzone"]{border:2px dashed var(--g);border-radius:18px;background:#fff;padding:2rem 1rem}
+[data-testid="stMetric"]{background:var(--card);border-radius:14px;padding:10px 14px;box-shadow:0 1px 3px var(--shadow)}
+[data-testid="stExpander"]{background:var(--card);border:0;border-radius:14px;box-shadow:0 1px 3px var(--shadow)}
+[data-testid="stFileUploaderDropzone"]{border:2px dashed var(--g);border-radius:18px;background:var(--card);padding:2rem 1rem}
 [data-testid="stAlert"]{border-radius:12px}
 @media (max-width:640px){
   .block-container{padding:2.6rem .6rem 3rem}
-  .wa-title{font-size:1.15rem}.wa-logo{width:56px;height:56px}.wa-addr{font-size:.68rem}
+  .wa-logo{width:60px;height:60px}.wa-addr{font-size:.7rem}
   .namaste{font-size:2rem}.land-school{font-size:1.25rem}
   .dev{padding:12px}.dev-av{width:68px;height:68px}.dev-name{font-size:1.25rem}
   .lbl{font-size:.62rem}.dot{width:28px;height:28px;line-height:28px}.track{top:26px}
 }
-</style>""", unsafe_allow_html=True)
+</style>"""
+
+# Dark mode: follow the app theme (phone dark mode). Same colours via variables, nothing hard-coded to light.
+DARK_VARS = ("--bg:#0b141a;--card:#16232b;--ink:#e9edef;--mut:#9aa8b0;--line:#34454f;--pill:#15382f;--pill-ink:#7ee8b8;"
+             "--pill-line:#1f5a49;--ring:#173a31;--overlay:rgba(11,20,26,.96);--red-bg:#3a1b21;--red-line:#7a2c38;"
+             "--red-ink:#ffb3be;--warn-ink:#ffcc80;--ok-bg:#12332a;--ok-line:#1f6a52;--ok-ink:#9af0c9;--shadow:rgba(0,0,0,.55);")
+
+
+def theme_css() -> str:
+    try:
+        t = st.context.theme.type
+    except Exception:
+        t = None
+    if t == "dark":
+        return "<style>:root{" + DARK_VARS + "}</style>"
+    if t == "light":
+        return ""
+    return "<style>@media (prefers-color-scheme: dark){:root{" + DARK_VARS + "}}</style>"  # theme not known yet
+
+
+st.markdown(CSS + theme_css(), unsafe_allow_html=True)
 
 
 # ----------------------------------------------------------------------------- html helpers
@@ -214,7 +255,7 @@ def header_html() -> str:
     img = f'<img class="wa-logo" src="{logo}"/>' if logo else ""
     lines = "<br>".join(esc(x.strip()) for x in str(PROFILE.get("address_lines", "")).split("\n") if x.strip())
     name = esc(PROFILE.get("school_name", "S.N. CBSE School Birpur"))
-    return f'<div class="wa-header">{img}<div><div class="wa-title">{name}</div><div class="wa-addr">{lines}</div></div></div>'
+    return f'<div class="wa-header">{img}<div class="wa-head-text"><div class="wa-title">{name}</div><div class="wa-addr">{lines}</div></div></div>'
 
 
 def dev_card_html(small: bool = False) -> str:
@@ -414,7 +455,7 @@ def sections_overview(ap: dict) -> None:
         bad = by_sec.get(s["letter"], [])
         why = "".join(f'<div class="why">{esc(i["pos"])} · {esc(i["message"])}</div>' for i in bad)
         st.markdown(f'<div class="sec-card{" bad" if bad else ""}"><b>{esc(s["letter"])} · {esc(s["name"])}</b> '
-                    f'<span style="color:#667781">{esc(s["formula"])}</span>{why}</div>', unsafe_allow_html=True)
+                    f'<span class="f">{esc(s["formula"])}</span>{why}</div>', unsafe_allow_html=True)
 
 
 def issue_maps(ap: dict) -> tuple[dict, dict]:
@@ -995,4 +1036,3 @@ else:
                 except Exception as e:
                     st.error(f"{type(e).__name__}: {str(e)[:300]}")
             st.caption("To keep it, set DEFAULT_VISION_MODEL in Streamlit Secrets.")
- 
